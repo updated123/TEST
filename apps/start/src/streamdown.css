@@ -1,0 +1,198 @@
+/**
+ * Streamdown markdown styles.
+ * Uses data-streamdown selectors and design tokens from @rift/tailwind-config.
+ */
+
+/* Scope to chat Streamdown instances to avoid affecting other uses */
+.chat-streamdown {
+  font-size: 16px;
+  line-height: 28px;
+  color: var(--foreground-primary);
+}
+
+/* --- Headings (aligned with Next streamdown H1–H6) --- */
+.chat-streamdown [data-streamdown="heading-1"] {
+  margin-top: 0;
+  margin-bottom: 0.888889em;
+  font-weight: 800;
+  font-size: 2em;
+  line-height: 1.11111;
+  color: var(--foreground-strong);
+}
+
+.chat-streamdown [data-streamdown="heading-2"] {
+  margin-top: 2em;
+  margin-bottom: 1em;
+  font-weight: 700;
+  font-size: 1.5em;
+  line-height: 1.33333;
+  color: var(--foreground-strong);
+}
+
+.chat-streamdown [data-streamdown="heading-3"] {
+  margin-bottom: 0.6em;
+  font-weight: 600;
+  font-size: 1.25em;
+  line-height: 1.6;
+  color: var(--foreground-strong);
+}
+
+.chat-streamdown [data-streamdown="heading-4"] {
+  margin-bottom: 0.5em;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--foreground-strong);
+}
+
+.chat-streamdown [data-streamdown="heading-5"] {
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+  font-size: 1rem;
+  color: var(--foreground-strong);
+}
+
+.chat-streamdown [data-streamdown="heading-6"] {
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: var(--foreground-strong);
+}
+
+/* --- Links --- */
+.chat-streamdown [data-streamdown="link"] {
+  font-weight: 500;
+  color: var(--accent-primary);
+  text-decoration: underline;
+}
+
+.chat-streamdown [data-streamdown="link"]:hover {
+  color: var(--foreground-info);
+}
+
+/* --- Strong / bold --- */
+.chat-streamdown [data-streamdown="strong"] {
+  font-weight: 600;
+}
+
+/* --- Lists --- */
+.chat-streamdown [data-streamdown="ordered-list"],
+.chat-streamdown [data-streamdown="unordered-list"] {
+  margin-top: 1.25rem;
+  margin-bottom: 1.25rem;
+  padding-left: 26px;
+  list-style-position: outside;
+}
+
+.chat-streamdown [data-streamdown="ordered-list"] {
+  list-style-type: decimal;
+}
+
+.chat-streamdown [data-streamdown="unordered-list"] {
+  list-style-type: disc;
+}
+
+.chat-streamdown [data-streamdown="list-item"] {
+  margin-top: 0.5rem;
+  margin-bottom: 0.5rem;
+  padding-left: 6px;
+}
+
+/* --- Blockquote --- */
+.chat-streamdown [data-streamdown="blockquote"] {
+  margin-top: 1rem;
+  margin-bottom: 1rem;
+  padding-left: 1rem;
+  border-left: 4px solid var(--border-base);
+  color: var(--foreground-secondary);
+  font-style: italic;
+}
+
+/* --- Horizontal rule --- */
+.chat-streamdown [data-streamdown="horizontal-rule"] {
+  margin-top: 1.5rem;
+  margin-bottom: 1.5rem;
+  border: 0;
+  border-top: 1px solid var(--border-base);
+}
+
+/* --- Tables (Next: wrapper with overflow, rounded border, muted bg) --- */
+.chat-streamdown [data-streamdown="table-wrapper"] {
+  margin-top: 1rem;
+  margin-bottom: 1rem;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-base);
+  background-color: var(--surface-raised);
+  box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+}
+
+.dark .chat-streamdown [data-streamdown="table-wrapper"] {
+  background-color: rgb(30 30 30);
+}
+
+.chat-streamdown [data-streamdown="table"] {
+  width: 100%;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  table-layout: auto;
+}
+
+.chat-streamdown [data-streamdown="table-header"] {
+  background-color: var(--surface-overlay);
+  border-bottom: 1px solid var(--border-base);
+}
+
+.dark .chat-streamdown [data-streamdown="table-header"] {
+  background-color: rgb(45 45 45);
+}
+
+.chat-streamdown [data-streamdown="table-body"] {
+  border-collapse: collapse;
+}
+
+.chat-streamdown [data-streamdown="table-row"] {
+  border-bottom: 1px solid var(--border-base);
+}
+
+.chat-streamdown [data-streamdown="table-header-cell"] {
+  padding: 0.5rem 1rem;
+  text-align: left;
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: var(--foreground-strong);
+  vertical-align: top;
+  word-break: break-word;
+  white-space: normal;
+}
+
+.chat-streamdown [data-streamdown="table-cell"] {
+  padding: 0.5rem 1rem;
+  font-size: 0.875rem;
+  vertical-align: top;
+  word-break: break-word;
+  white-space: normal;
+}
+
+/* --- Code block (Streamdown uses --muted/--border; we reinforce with theme) --- */
+.chat-streamdown [data-streamdown="code-block"] {
+  border-radius: var(--radius);
+  border: 1px solid var(--border-base);
+}
+
+.chat-streamdown [data-streamdown="inline-code"] {
+  border-radius: var(--radius-sm, 0.25rem);
+  padding: 0.125em 0.375em;
+  font-size: 0.875em;
+  background-color: var(--surface-raised);
+  border: 1px solid var(--border-light);
+}
+
+/* --- Superscript / subscript --- */
+.chat-streamdown [data-streamdown="superscript"],
+.chat-streamdown [data-streamdown="subscript"] {
+  font-size: 0.875rem;
+}

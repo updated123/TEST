@@ -1,0 +1,8 @@
+#!/bin/sh
+
+set -eu
+
+ROOT_DIR="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT_DIR"
+export RECEIPT_REPO_ROOT="${RECEIPT_REPO_ROOT:-$ROOT_DIR}"
+exec bun "$ROOT_DIR/packages/receipt-app/src/cli.ts" "$@"

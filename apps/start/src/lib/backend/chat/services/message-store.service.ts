@@ -1,0 +1,338 @@
+import { PgClient } from '@effect/sql-pg'
+import type { UIMessage } from 'ai'
+import type { ReadonlyJSONValue } from '@rocicorp/zero'
+import { Effect, Layer, ServiceMap } from 'effect'
+import type { AiReasoningEffort } from '@/lib/shared/ai-catalog/types'
+import type { PersistedGenerationAnalytics } from '@/lib/backend/chat/domain/generation-metrics'
+import type { ChatAttachmentInput } from '@/lib/shared/chat-contracts/attachments'
+import type { ChatErrorCode } from '@/lib/shared/chat-contracts/error-codes'
+import type { ChatErrorI18nKey } from '@/lib/shared/chat-contracts/error-i18n'
+import type { OrgAiPolicy } from '@/lib/shared/model-policy/types'
+import type {
+  BranchVersionConflictError,
+  InvalidEditTargetError,
+  InvalidRequestError,
+} from '@/lib/backend/chat/domain/errors'
+import { MessagePersistenceError } from '@/lib/backend/chat/domain/errors'
+import { OrgKnowledgeRepositoryService } from '@/lib/backend/org-knowledge/services/org-knowledge-repository.service'
+import type { IncomingUserMessage } from '@/lib/backend/chat/domain/schemas'
+import { getMemoryState } from '@/lib/backend/chat/infra/memory/state'
+import { ZeroDatabaseService } from '@/lib/backend/server-effect/services/zero-database.service'
+import { AttachmentRecordService } from './attachment-record.service'
+import { AttachmentRagService, OrgKnowledgeRagService } from './rag'
+import { toUserMessage } from './message-store/helpers'
+import { makeAppendUserMessageOperation } from './message-store/operations/append-user-message'
+import { makeFinalizeAssistantMessageOperation } from './message-store/operations/finalize-assistant-message'
+import { makeLoadThreadMessagesOperation } from './message-store/operations/load-thread-messages'
+import { makePrepareEditOperation } from './message-store/operations/prepare-edit'
+import { makePrepareRegenerationOperation } from './message-store/operations/prepare-regeneration'
+
+/**
+ * Message persistence adapter backed by Zero + upstream Postgres.
+ * Responsible for loading thread history and persisting user/assistant turns.
+ */
+export type MessageStoreServiceShape = {
+  readonly loadThreadMessages: (input: {
+    readonly threadId: string
+    readonly model: string
+    readonly organizationId?: string
+    readonly orgPolicy?: OrgAiPolicy
+    readonly untilMessageId?: string
+    readonly requestId: string
+  }) => Effect.Effect<UIMessage[], MessagePersistenceError>
+  readonly appendUserMessage: (input: {
+    readonly threadDbId: string
+    readonly threadId: string
+    readonly message: IncomingUserMessage
+    readonly attachments?: readonly ChatAttachmentInput[]
+    readonly userId: string
+    readonly model: string
+    readonly reasoningEffort?: AiReasoningEffort
+    readonly modelParams?: {
+      readonly reasoningEffort?: AiReasoningEffort
+    }
+    readonly expectedBranchVersion: number
+    readonly requestId: string
+  }) => Effect.Effect<
+    UIMessage,
+    MessagePersistenceError | BranchVersionConflictError
+  >
+  readonly prepareRegeneration: (input: {
+    readonly threadDbId: string
+    readonly threadId: string
+    readonly userId: string
+    readonly targetMessageId: string
+    readonly expectedBranchVersion: number
+    readonly requestId: string
+  }) => Effect.Effect<
+    {
+      readonly anchorMessageId: string
+      readonly regenSourceMessageId: string
+    },
+    MessagePersistenceError | BranchVersionConflictError | InvalidRequestError
+  >
+  readonly prepareEdit: (input: {
+    readonly threadDbId: string
+    readonly threadId: string
+    readonly userId: string
+    readonly targetMessageId: string
+    readonly editedText: string
+    readonly model: string
+    readonly reasoningEffort?: AiReasoningEffort
+    readonly expectedBranchVersion: number
+    readonly requestId: string
+  }) => Effect.Effect<
+    {
+      readonly editedMessageId: string
+      readonly regenSourceMessageId: string
+    },
+    | MessagePersistenceError
+    | BranchVersionConflictError
+    | InvalidEditTargetError
+    | InvalidRequestError
+  >
+  readonly finalizeAssistantMessage: (input: {
+    readonly threadDbId: string
+    readonly threadModel: string
+    readonly threadId: string
+    readonly userId: string
+    readonly assistantMessageId: string
+    readonly parentMessageId?: string
+    readonly branchAnchorMessageId?: string
+    readonly regenSourceMessageId?: string
+    readonly ok: boolean
+    readonly finalContent: string
+    readonly reasoning?: string
+    readonly errorMessage?: string
+    readonly errorCode?: ChatErrorCode
+    readonly errorI18nKey?: ChatErrorI18nKey
+    readonly modelParams?: {
+      readonly reasoningEffort?: AiReasoningEffort
+    }
+    readonly providerMetadata?: ReadonlyJSONValue
+    readonly generationAnalytics?: PersistedGenerationAnalytics
+    readonly requestId: string
+  }) => Effect.Effect<void, MessagePersistenceError>
+}
+
+export class MessageStoreService extends ServiceMap.Service<
+  MessageStoreService,
+  MessageStoreServiceShape
+>()('chat-backend/MessageStoreService') {
+  /** Production message store implementation. */
+  static readonly layer = Layer.effect(
+    MessageStoreService,
+    Effect.gen(function* () {
+      const attachmentRecord = yield* AttachmentRecordService
+      const attachmentRag = yield* AttachmentRagService
+      const orgKnowledgeRag = yield* OrgKnowledgeRagService
+      const orgKnowledgeRepository = yield* OrgKnowledgeRepositoryService
+      const sql = yield* PgClient.PgClient
+      const zeroDatabase = yield* ZeroDatabaseService
+
+      return {
+        loadThreadMessages: makeLoadThreadMessagesOperation({
+          zeroDatabase,
+          attachmentRecord,
+          attachmentRag,
+          orgKnowledgeRag,
+          orgKnowledgeRepository,
+        }),
+        appendUserMessage: makeAppendUserMessageOperation({
+          zeroDatabase,
+          attachmentRag,
+        }),
+        prepareRegeneration: makePrepareRegenerationOperation({ zeroDatabase }),
+        prepareEdit: makePrepareEditOperation({ zeroDatabase }),
+        finalizeAssistantMessage: makeFinalizeAssistantMessageOperation({
+          sql,
+        }),
+      }
+    }),
+  )
+
+  /** Test-only adapter retained for deterministic unit tests. */
+  static readonly layerMemory = Layer.succeed(MessageStoreService, {
+  loadThreadMessages: ({ threadId, model: _model, untilMessageId, requestId }) =>
+    Effect.sync(() => {
+      const existing = getMemoryState().messages.get(threadId)
+      if (!existing) {
+        throw new Error('missing thread message store')
+      }
+      if (!untilMessageId) return existing.slice()
+      const endIndex = existing.findIndex((message) => message.id === untilMessageId)
+      return endIndex >= 0 ? existing.slice(0, endIndex + 1) : existing.slice()
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.fail(
+          new MessagePersistenceError({
+            message: 'Failed to load messages',
+            requestId,
+            threadId,
+            cause: String(error),
+          }),
+        ),
+      ),
+    ),
+
+  appendUserMessage: ({ threadId, message, requestId }) =>
+    Effect.sync(() => {
+      const existing = getMemoryState().messages.get(threadId)
+      if (!existing) {
+        throw new Error('missing thread message store')
+      }
+      const uiMessage = toUserMessage(message, [])
+      existing.push(uiMessage)
+      return uiMessage
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.fail(
+          new MessagePersistenceError({
+            message: 'Failed to append user message',
+            requestId,
+            threadId,
+            cause: String(error),
+          }),
+        ),
+      ),
+    ),
+
+  prepareRegeneration: ({ threadId, targetMessageId, requestId }) =>
+    Effect.sync(() => {
+      const existing = getMemoryState().messages.get(threadId)
+      if (!existing) {
+        throw new Error('missing thread message store')
+      }
+
+      const targetIndex = existing.findIndex((message) => message.id === targetMessageId)
+      if (targetIndex < 0) {
+        throw new Error('target message not found')
+      }
+
+      const target = existing[targetIndex]
+      if (target.role === 'user') {
+        return {
+          anchorMessageId: target.id,
+          regenSourceMessageId: target.id,
+        }
+      }
+
+      const previous = targetIndex > 0 ? existing[targetIndex - 1] : undefined
+      if (!previous || previous.role !== 'user') {
+        throw new Error('assistant regenerate requires parent user')
+      }
+
+      return {
+        anchorMessageId: previous.id,
+        regenSourceMessageId: target.id,
+      }
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.fail(
+          new MessagePersistenceError({
+            message: 'Failed to prepare regeneration',
+            requestId,
+            threadId,
+            cause: String(error),
+          }),
+        ),
+      ),
+    ),
+
+  prepareEdit: ({ threadId, targetMessageId, editedText, requestId }) =>
+    Effect.sync(() => {
+      const existing = getMemoryState().messages.get(threadId)
+      if (!existing) {
+        throw new Error('missing thread message store')
+      }
+      const targetIndex = existing.findIndex(
+        (message) => message.id === targetMessageId,
+      )
+      if (targetIndex < 0) {
+        throw new Error('target message not found')
+      }
+      const target = existing[targetIndex]
+      if (target.role !== 'user') {
+        throw new Error('target message is not editable')
+      }
+      const nextId = crypto.randomUUID()
+      const nextText = editedText.trim()
+      if (nextText.length === 0) {
+        throw new Error('edited text cannot be empty')
+      }
+
+      const truncated = existing.slice(0, targetIndex + 1)
+      const nextParts = target.parts.map((part) =>
+        part.type === 'text' ? { ...part, text: nextText } : part,
+      )
+      truncated[targetIndex] = {
+        ...target,
+        id: nextId,
+        parts: nextParts,
+      }
+      getMemoryState().messages.set(threadId, truncated)
+
+      return {
+        editedMessageId: nextId,
+        regenSourceMessageId: nextId,
+      }
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.fail(
+          new MessagePersistenceError({
+            message: 'Failed to prepare edit',
+            requestId,
+            threadId,
+            cause: String(error),
+          }),
+        ),
+      ),
+    ),
+
+  finalizeAssistantMessage: ({
+    threadId,
+    assistantMessageId,
+    finalContent,
+    reasoning,
+    requestId,
+  }) =>
+    Effect.sync(() => {
+      const existing = getMemoryState().messages.get(threadId)
+      if (!existing) {
+        throw new Error('missing thread message store')
+      }
+      const target = existing.find((message) => message.id === assistantMessageId)
+      if (!target) {
+        const parts: UIMessage['parts'] = []
+        if (reasoning && reasoning.trim().length > 0) {
+          parts.push({ type: 'reasoning', text: reasoning, state: 'done' })
+        }
+        parts.push({ type: 'text', text: finalContent })
+        existing.push({
+          id: assistantMessageId,
+          role: 'assistant',
+          parts,
+        })
+        return
+      }
+
+      const parts: UIMessage['parts'] = []
+      if (reasoning && reasoning.trim().length > 0) {
+        parts.push({ type: 'reasoning', text: reasoning, state: 'done' })
+      }
+      parts.push({ type: 'text', text: finalContent })
+      target.parts = parts
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.fail(
+          new MessagePersistenceError({
+            message: 'Failed to finalize assistant message',
+            requestId,
+            threadId,
+            cause: String(error),
+          }),
+        ),
+      ),
+    ),
+  })
+}

@@ -1,0 +1,23 @@
+node_modules
+.next/
+dist/
+.turbo/
+**/.turbo/
+*.tsbuildinfo
+.env
+.env.local
+.receipt/data/
+.receipt/factory/
+.receipt/resonate/
+.receipt/home/
+.receipt/docker/
+.receipt/tmp/
+lib/local/
+.cursor/rules/effect.mdc
+zero.db*
+effect-smol/
+next/
+zbugs/
+rift-main/
+# Sentry Config File
+.env.sentry-build-plugin

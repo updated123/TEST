@@ -1,0 +1,195 @@
+@import '@rift/tailwind-config';
+@import '@rift/tailwind-config/base.css';
+@import 'tailwindcss';
+@import 'streamdown/styles.css';
+@import './streamdown.css';
+
+@source "../../../packages/ui/src";
+@source "../../../node_modules/streamdown/dist/*.js";
+
+@font-face {
+  font-family: 'Geist';
+  src: url('/fonts/geist-sans/Geist-Variable.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist';
+  src: url('/fonts/geist-sans/Geist-Italic[wght].woff2') format('woff2');
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('/fonts/geist-mono/GeistMono-Variable.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('/fonts/geist-mono/GeistMono-Italic[wght].woff2') format('woff2');
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/**
+ * Right sidebar (e.g. reasoning panel) width: ~2x original, responsive.
+ * Min 240px on small viewports, scales with 35vw, caps at 560px on large screens.
+ */
+:root {
+  --right-sidebar-width: min(560px, clamp(240px, 35vw, 560px));
+}
+
+body {
+  @apply m-0;
+  font-family: var(--font-geist);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code {
+  font-family: var(--font-geist-mono);
+}
+
+/* Thinking-state pulse (from reference orchid) */
+@keyframes pulseSize {
+  0% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(0.5);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-pulse-size {
+  animation: pulseSize 0.8s cubic-bezier(1, 0, 0, 1) infinite;
+  transform-origin: 4px 4px;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 0% 0;
+  }
+  100% {
+    background-position: 100% 0;
+  }
+}
+
+.shimmer-text {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  background: linear-gradient(
+    90deg,
+    #a3a3a3 0%,
+    #a3a3a3 35%,
+    #525252 50%,
+    #a3a3a3 65%,
+    #a3a3a3 100%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: shimmer 1.5s ease-in-out infinite;
+}
+
+.shimmer-unified {
+  background: linear-gradient(
+    90deg,
+    #a3a3a3 0%,
+    #a3a3a3 35%,
+    #525252 50%,
+    #a3a3a3 65%,
+    #a3a3a3 100%
+  );
+  background-size: 300% 100%;
+  animation: shimmer 1.5s ease-in-out infinite;
+}
+
+.thinking-shimmer-text {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  background: linear-gradient(
+    90deg,
+    #a3a3a3 0%,
+    #a3a3a3 35%,
+    #525252 50%,
+    #a3a3a3 65%,
+    #a3a3a3 100%
+  );
+  background-size: 300% 100%;
+  animation: shimmer 1.5s ease-in-out infinite;
+  background-clip: text;
+  -webkit-background-clip: text;
+}
+
+.bg-ai {
+  background-color: #ad46ff;
+}
+
+/* Hide native scrollbar (e.g. for overflow areas that still scroll). */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+/*
+ * Default app scrollbar: thin, rounded, theme tokens.
+ */
+.scrollbar-app .overflow-y-auto,
+.scrollbar-app .overflow-auto,
+.scrollbar-sidebar {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(
+      in srgb,
+      var(--foreground-secondary) 40%,
+      transparent
+    )
+    transparent;
+}
+
+.scrollbar-app .overflow-y-auto::-webkit-scrollbar,
+.scrollbar-app .overflow-auto::-webkit-scrollbar,
+.scrollbar-sidebar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.scrollbar-app .overflow-y-auto::-webkit-scrollbar-track,
+.scrollbar-app .overflow-auto::-webkit-scrollbar-track,
+.scrollbar-sidebar::-webkit-scrollbar-track {
+  background: transparent;
+  margin-block: 4px;
+}
+
+.scrollbar-app .overflow-y-auto::-webkit-scrollbar-thumb,
+.scrollbar-app .overflow-auto::-webkit-scrollbar-thumb,
+.scrollbar-sidebar::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--foreground-secondary) 40%, transparent);
+  border-radius: 3px;
+  min-height: 40px;
+}
+
+.scrollbar-app .overflow-y-auto::-webkit-scrollbar-thumb:hover,
+.scrollbar-app .overflow-auto::-webkit-scrollbar-thumb:hover,
+.scrollbar-sidebar::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--foreground-secondary) 60%, transparent);
+}
+
+.scrollbar-app .overflow-y-auto::-webkit-scrollbar-thumb:active,
+.scrollbar-app .overflow-auto::-webkit-scrollbar-thumb:active,
+.scrollbar-sidebar::-webkit-scrollbar-thumb:active {
+  background: color-mix(in srgb, var(--foreground-secondary) 75%, transparent);
+}
