@@ -24,17 +24,18 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Pool } from 'pg'
 import type { PoolClient } from 'pg'
 
-const appDir = join(import.meta.dir, '..')
+const appDir = join(fileURLToPath(new URL('..', import.meta.url)))
 const authConfigPath = join(appDir, 'src/lib/backend/auth/auth.server.ts')
 const migrationsDir = join(appDir, 'zero', 'migrations')
 const MIGRATION_TABLE = 'zero_schema_migrations'
 const LOCK_KEY = 4_123_771
 const BASELINE_SCHEMA_FILE = 'schema.sql'
 const DEFAULT_RECEIPT_REPO_KEY = 'receiptfactory'
-const RECEIPT_REPO_KEY_PLACEHOLDER = '__RECEIPT_REPO_KEY__'
+export const RECEIPT_REPO_KEY_PLACEHOLDER = '__RECEIPT_REPO_KEY__'
 
 async function loadEnv(): Promise<void> {
   const envLocal = join(appDir, '.env.local')
@@ -61,7 +62,7 @@ function checksum(input: string): string {
   return createHash('sha256').update(input).digest('hex')
 }
 
-function resolveReceiptRepoKey(): string {
+export function resolveReceiptRepoKey(): string {
   const configured = process.env.RECEIPT_REPO_KEY?.trim()
   return configured || DEFAULT_RECEIPT_REPO_KEY
 }
@@ -72,7 +73,7 @@ function resolveReceiptRepoKey(): string {
  * checked-in SQL stays environment-agnostic while the applied trigger body is
  * deterministic for the current deployment.
  */
-function prepareMigrationSql(sql: string): string {
+export function prepareMigrationSql(sql: string): string {
   if (!sql.includes(RECEIPT_REPO_KEY_PLACEHOLDER)) {
     return sql
   }
@@ -261,7 +262,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error) => {
-  console.error(error)
-  process.exit(1)
-})
+if (import.meta.main) {
+  main().catch((error) => {
+    console.error(error)
+    process.exit(1)
+  })
+}

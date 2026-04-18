@@ -30,6 +30,7 @@ import {
   type ParsedArgs,
 } from "./shared";
 import { renderReceiptDoctorText, runReceiptDoctor } from "./doctor";
+import { commandEval } from "./eval";
 import {
   DATA_DIR,
   JOB_BACKEND,
@@ -754,6 +755,9 @@ export const runCliCommand = async (parsed: ParsedArgs): Promise<void> => {
     case "dst":
     case "simulate":
       await commandDst(parsed.args, parsed.flags);
+      return;
+    case "eval":
+      await commandEval(parsed.args, parsed.flags);
       return;
     case "fork": {
       const runOrStream = parsed.args[0];

@@ -12,6 +12,7 @@ import type {ChatModeId} from '@/lib/shared/chat-modes';
 import { buildBootstrapThreadRecord, DEFAULT_THREAD_TITLE } from '@/lib/shared/chat'
 import {
   MessagePersistenceError,
+  ModelPolicyDeniedError,
   ThreadForbiddenError,
   ThreadNotFoundError,
 } from '../domain/errors'
@@ -72,7 +73,7 @@ export type ThreadServiceShape = {
     readonly threadId: string
     readonly userMessage: string
     readonly requestId: string
-  }) => Effect.Effect<void, MessagePersistenceError>
+  }) => Effect.Effect<void, MessagePersistenceError | ModelPolicyDeniedError>
   readonly markThreadGenerationFailed: (input: {
     readonly userId: string
     readonly threadId: string

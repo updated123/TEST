@@ -180,6 +180,8 @@ export const clearReceiptDb = (db: ReceiptDb): void => {
     tx.delete(schema.jobProjection).run();
     tx.delete(schema.objectiveProjection).run();
     tx.delete(schema.chatContextProjection).run();
+    tx.delete(schema.evalRunProjection).run();
+    tx.delete(schema.computerUseSessionProjection).run();
     tx.delete(schema.memoryAccesses).run();
     tx.delete(schema.memoryEmbeddings).run();
     tx.delete(schema.memoryEntries).run();

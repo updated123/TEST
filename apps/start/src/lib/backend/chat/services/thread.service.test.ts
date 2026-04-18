@@ -27,4 +27,15 @@ describe('thread title generation model selection', () => {
   it('falls back to the legacy default only when no thread model exists', () => {
     expect(resolveTitleGenerationModelId()).toBe('meta/llama-4-maverick')
   })
+
+  it('does not let ambient provider env keys change title model selection', () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test-openai-key')
+    vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-key')
+
+    expect(
+      resolveTitleGenerationModelId({
+        threadModel: 'openai/gpt-5-mini',
+      }),
+    ).toBe('openai/gpt-5-mini')
+  })
 })

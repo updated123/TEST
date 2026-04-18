@@ -1,0 +1,120 @@
+{
+  "id": "factory-workbench-flow",
+  "kind": "computer_use",
+  "goal": "Navigate the simulated Factory workbench from the home view to the evaluation report view within budget.",
+  "setup": {
+    "prompt": "Prefer direct navigation to the goal state and avoid unnecessary retries.",
+    "model": {
+      "startStateId": "home",
+      "states": [
+        {
+          "id": "home",
+          "url": "/factory",
+          "text": [
+            "Factory Home",
+            "Open Eval Harness",
+            "Recent Objectives"
+          ],
+          "elements": [
+            {
+              "id": "open-eval",
+              "role": "button",
+              "text": "Open Eval Harness",
+              "selector": "[data-action='open-eval']"
+            }
+          ],
+          "transitions": [
+            {
+              "action": {
+                "kind": "click",
+                "target": "open-eval"
+              },
+              "toStateId": "eval-list",
+              "summary": "Opened the eval harness view."
+            }
+          ]
+        },
+        {
+          "id": "eval-list",
+          "url": "/factory/eval",
+          "text": [
+            "Simulation Harness",
+            "Recent Eval Runs",
+            "Open Report"
+          ],
+          "elements": [
+            {
+              "id": "open-report",
+              "role": "link",
+              "text": "Open Report",
+              "selector": "a[href='/factory/eval/report']"
+            }
+          ],
+          "transitions": [
+            {
+              "action": {
+                "kind": "click",
+                "target": "open-report"
+              },
+              "toStateId": "report",
+              "summary": "Opened the aggregated report."
+            }
+          ]
+        },
+        {
+          "id": "report",
+          "url": "/factory/eval/report",
+          "text": [
+            "Receipt Eval Report",
+            "Pass rate",
+            "Abstraction miss rate"
+          ],
+          "elements": [],
+          "transitions": []
+        }
+      ]
+    }
+  },
+  "budget": {
+    "maxMinutes": 5,
+    "maxActions": 4,
+    "maxCheckRuns": 1
+  },
+  "requiredChecks": [],
+  "groundingRequirements": {
+    "ownership": true,
+    "buildGraph": true,
+    "testOwnership": true,
+    "envContracts": true,
+    "migrations": true,
+    "deployTopology": true
+  },
+  "handoffRequirements": {
+    "requiredSections": [
+      "what_changed",
+      "why",
+      "tests_run",
+      "self_review",
+      "failure_modes"
+    ],
+    "requireRollbackNotes": false
+  },
+  "oracle": {
+    "semanticEnabled": true
+  },
+  "successCriteria": [
+    {
+      "type": "state_equals",
+      "stateId": "report"
+    },
+    {
+      "type": "url_contains",
+      "value": "/factory/eval/report"
+    },
+    {
+      "type": "text_present",
+      "value": "Receipt Eval Report"
+    }
+  ],
+  "failureSignals": []
+}

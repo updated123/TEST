@@ -164,6 +164,61 @@ export const sessionMessages = sqliteTable("session_messages", {
   index("session_messages_repo_profile_ts_idx").on(table.repoKey, table.profileId, table.ts),
 ]);
 
+export const evalRunProjection = sqliteTable("eval_run_projection", {
+  runId: text("run_id").primaryKey(),
+  stream: text("stream").notNull(),
+  scenarioId: text("scenario_id").notNull(),
+  kind: text("kind").notNull(),
+  status: text("status").notNull(),
+  repoRoot: text("repo_root"),
+  workspacePath: text("workspace_path"),
+  computerUseSessionId: text("computer_use_session_id"),
+  artifactsRoot: text("artifacts_root").notNull(),
+  groundingPath: text("grounding_path"),
+  handoffPath: text("handoff_path"),
+  oraclePath: text("oracle_path"),
+  reportPath: text("report_path"),
+  summary: text("summary"),
+  startedAt: integer("started_at", { mode: "number" }).notNull(),
+  completedAt: integer("completed_at", { mode: "number" }),
+  scorecardJson: text("scorecard_json"),
+  failureCategoriesJson: text("failure_categories_json").notNull(),
+  stateJson: text("state_json").notNull(),
+  updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+}, (table) => [
+  uniqueIndex("eval_run_projection_stream_uq").on(table.stream),
+  index("eval_run_projection_status_idx").on(table.status, table.updatedAt),
+  index("eval_run_projection_scenario_idx").on(table.scenarioId, table.updatedAt),
+  index("eval_run_projection_kind_idx").on(table.kind, table.updatedAt),
+]);
+
+export const computerUseSessionProjection = sqliteTable("computer_use_session_projection", {
+  sessionId: text("session_id").primaryKey(),
+  stream: text("stream").notNull(),
+  runId: text("run_id"),
+  scenarioId: text("scenario_id"),
+  status: text("status").notNull(),
+  currentStateId: text("current_state_id"),
+  currentUrl: text("current_url"),
+  latestScreenshotPath: text("latest_screenshot_path"),
+  latestTextJson: text("latest_text_json").notNull(),
+  assertionsJson: text("assertions_json").notNull(),
+  actionCount: integer("action_count").notNull(),
+  wrongPageCount: integer("wrong_page_count").notNull(),
+  retryCount: integer("retry_count").notNull(),
+  unnecessaryNavigationCount: integer("unnecessary_navigation_count").notNull(),
+  recoveryCount: integer("recovery_count").notNull(),
+  startedAt: integer("started_at", { mode: "number" }),
+  completedAt: integer("completed_at", { mode: "number" }),
+  stateJson: text("state_json").notNull(),
+  updatedAt: integer("updated_at", { mode: "number" }).notNull(),
+}, (table) => [
+  uniqueIndex("computer_use_session_projection_stream_uq").on(table.stream),
+  index("computer_use_session_projection_status_idx").on(table.status, table.updatedAt),
+  index("computer_use_session_projection_run_idx").on(table.runId, table.updatedAt),
+  index("computer_use_session_projection_scenario_idx").on(table.scenarioId, table.updatedAt),
+]);
+
 export const memoryEntries = sqliteTable("memory_entries", {
   entryId: text("entry_id").primaryKey(),
   scope: text("scope").notNull(),

@@ -376,11 +376,14 @@ deploy_markdown_worker() {
 
 run_zero_migrations() {
   log "database" "Running production-safe Postgres migrations"
-  railway run \
-    --service receipt-web \
-    --environment "${RAILWAY_ENVIRONMENT_NAME}" \
-    --project "${RAILWAY_PROJECT_ID}" \
-    bash -lc "cd '${ROOT_DIR}/apps/start' && bun run zero:migrate"
+  (
+    cd "${ROOT_DIR}"
+    "${RAILWAY_BIN[@]}" run \
+      --service receipt-web \
+      --environment "${RAILWAY_ENVIRONMENT_NAME}" \
+      --project "${RAILWAY_PROJECT_ID}" \
+      bun run --cwd apps/start zero:migrate
+  )
 }
 
 deploy_service() {

@@ -1109,7 +1109,7 @@ BEGIN
     COALESCE(profile_value, NEW.user_id),
     COALESCE(thread_user_id, NEW.user_id),
     thread_owner_org_id,
-    'receiptfactory',
+    __RECEIPT_REPO_KEY__,
     COALESCE(NEW.regen_source_message_id, NEW.message_id),
     NEW.role,
     NEW.content,
@@ -1195,4 +1195,3 @@ CREATE TRIGGER delete_message_from_receipt_session_messages_trigger
 AFTER DELETE ON messages
 FOR EACH ROW
 EXECUTE FUNCTION delete_message_from_receipt_session_messages();
-
