@@ -76,12 +76,12 @@ get_configured_worker_name() {
     const fs = require('fs');
     const content = fs.readFileSync('$WORKER_DIR/wrangler.jsonc', 'utf8');
     const match = content.match(/\\\"name\\\":\\s*\\\"([^\\\"]+)\\\"/);
-    console.log(match ? match[1] : 'rift-markdown-converter');
+    console.log(match ? match[1] : 'receipt-markdown-converter');
   "
 }
 
 WORKER_NAME=$(get_configured_worker_name)
-DEFAULT_WORKER_NAME="rift-markdown-converter"
+DEFAULT_WORKER_NAME="receipt-markdown-converter"
 
 # Check if running on Windows
 IS_WINDOWS=false

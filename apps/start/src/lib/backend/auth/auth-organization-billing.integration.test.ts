@@ -1,7 +1,8 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { recomputeOrgEntitlementSnapshot } from '@/lib/backend/billing/integrations/auth-billing-hooks'
 
 process.env.VITEST ??= 'true'
+process.env.WORKSPACE_USAGE_TARGET_MARGIN_PERCENT ??= '0'
 
 const hasIntegrationEnv = Boolean(
   process.env.ZERO_UPSTREAM_DB
@@ -57,6 +58,13 @@ const createdUserIds = new Set<string>()
 
 function uniqueSuffix(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function seedUsagePolicyEnv(): void {
+  vi.stubEnv('WORKSPACE_USAGE_TARGET_MARGIN_PERCENT', '25')
+  vi.stubEnv('WORKSPACE_USAGE_PRO_TARGET_MARGIN_PERCENT', '30')
+  vi.stubEnv('WORKSPACE_USAGE_SCALE_TARGET_MARGIN_PERCENT', '32')
+  vi.stubEnv('WORKSPACE_USAGE_ENTERPRISE_TARGET_MARGIN_PERCENT', '20')
 }
 
 async function loadHarness() {
@@ -257,6 +265,7 @@ beforeAll(async () => {
     return
   }
 
+  seedUsagePolicyEnv()
   await loadHarness()
 })
 
@@ -274,6 +283,9 @@ afterEach(async () => {
     await cleanupUser(userId)
     createdUserIds.delete(userId)
   }
+
+  vi.unstubAllEnvs()
+  seedUsagePolicyEnv()
 })
 
 describeIfDb('organization billing integration', () => {

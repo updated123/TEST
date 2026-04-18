@@ -2,10 +2,7 @@
 
 import { curveNatural } from "@visx/curve";
 import { LinePath } from "@visx/shape";
-
-// CurveFactory type - simplified version compatible with visx
-// biome-ignore lint/suspicious/noExplicitAny: d3 curve factory type
-type CurveFactory = any;
+import type { CurveFactory } from "@visx/vendor/d3-shape";
 
 import { motion, useMotionTemplate, useSpring } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";

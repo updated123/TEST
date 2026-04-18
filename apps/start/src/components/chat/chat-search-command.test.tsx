@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatSearchCommand, openChatSearchCommand } from './chat-search-command'
@@ -20,7 +20,7 @@ vi.mock('@/lib/frontend/chat/chat-search.functions', () => ({
   searchChatThreads: (input: unknown) => searchChatThreadsMock(input),
 }))
 
-vi.mock('@rift/ui/hooks/useTheme', () => ({
+vi.mock('@receipt/ui/hooks/useTheme', () => ({
   useTheme: () => ({
     resolvedTheme: 'light',
     setTheme: setThemeMock,

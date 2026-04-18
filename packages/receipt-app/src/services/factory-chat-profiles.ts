@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
+import nodeFs from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   FACTORY_DISPATCH_ACTIONS,
@@ -11,6 +13,8 @@ import {
 const PROFILE_DIR = "profiles";
 const PROFILE_FILENAME = "PROFILE.md";
 const SOUL_FILENAME = "SOUL.md";
+const DEFAULT_FACTORY_PROFILE_ROOT = process.env.RECEIPT_REPO_ROOT?.trim()
+  || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 
 const sha256 = (value: string): string =>
   createHash("sha256").update(value, "utf-8").digest("hex");
@@ -189,6 +193,33 @@ const DEFAULT_FACTORY_ACTION_POLICY: FactoryChatResolvedActionPolicy = {
 
 const ensureProfileDir = (profileRoot: string): string =>
   path.join(profileRoot, PROFILE_DIR);
+
+/**
+ * Receipt profiles are part of the installed runtime, but Factory objectives can
+ * target arbitrary repos that do not carry their own `profiles/` tree. Resolve
+ * the first candidate root that actually has checked-in profiles so helper and
+ * profile discovery remain available across embedded deployments and temp repos.
+ */
+export const resolveFactoryProfileRoot = (
+  requestedProfileRoot?: string,
+  repoRoot?: string,
+): string => {
+  const candidates = [
+    requestedProfileRoot?.trim(),
+    repoRoot?.trim(),
+    process.env.RECEIPT_REPO_ROOT?.trim(),
+    DEFAULT_FACTORY_PROFILE_ROOT,
+  ].filter((candidate): candidate is string => Boolean(candidate));
+
+  for (const candidate of candidates) {
+    const resolved = path.resolve(candidate);
+    if (nodeFs.existsSync(ensureProfileDir(resolved))) {
+      return resolved;
+    }
+  }
+
+  return path.resolve(candidates[0] ?? DEFAULT_FACTORY_PROFILE_ROOT);
+};
 
 const normalizeCloudProvider = (value: unknown): FactoryChatCloudProvider | undefined => {
   if (value === undefined) return undefined;
@@ -407,7 +438,8 @@ const renderProfileSoul = (profile: FactoryChatProfile): string | undefined => {
 };
 
 export const repoKeyForRoot = (repoRoot: string): string =>
-  sha256(path.resolve(repoRoot).replace(/\\/g, "/")).slice(0, 12);
+  process.env.RECEIPT_REPO_KEY?.trim()
+    || sha256(path.resolve(repoRoot).replace(/\\/g, "/")).slice(0, 12);
 
 export const factoryProfileStream = (repoRoot: string, profileId: string): string =>
   `agents/factory/${repoKeyForRoot(repoRoot)}/${profileId}`;
@@ -468,7 +500,7 @@ export const resolveFactoryChatProfile = async (input: {
   readonly allowDefaultOverride?: boolean;
 }): Promise<FactoryChatResolvedProfile> => {
   const repoRoot = path.resolve(input.repoRoot);
-  const profileRoot = path.resolve(input.profileRoot ?? repoRoot);
+  const profileRoot = resolveFactoryProfileRoot(input.profileRoot, repoRoot);
   const profiles = await discoverFactoryChatProfiles(profileRoot);
   if (profiles.length === 0) {
     throw new Error(`no factory profiles found under ${ensureProfileDir(profileRoot)}`);

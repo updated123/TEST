@@ -1,6 +1,6 @@
-# Contributing to Rift
+# Contributing to Receipt
 
-Thanks for your interest in contributing to [Rift](https://github.com/Compound-inc/rift).
+Thanks for your interest in contributing to Receipt.
 
 We welcome thoughtful contributions to the codebase, documentation, and developer/AI experience.
 

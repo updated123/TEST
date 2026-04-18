@@ -1,7 +1,7 @@
 // Prompt input container with named slots for error/attachments/thinking UI.
 'use client'
 
-import { cn } from '@rift/utils'
+import { cn } from '@receipt/utils'
 import type { HTMLAttributes, ReactNode } from 'react'
 
 export type PromptInputSlots = {

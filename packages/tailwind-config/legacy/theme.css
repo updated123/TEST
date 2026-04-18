@@ -1,6 +1,6 @@
 /**
- * @rift/tailwind-config/legacy — Tailwind v4 theme for Next.js (legacy).
- * Import in Next: @import '@rift/tailwind-config/legacy'; @import '@rift/tailwind-config/legacy/base.css';
+ * @receipt/tailwind-config/legacy — Tailwind v4 theme for Next.js (legacy).
+ * Import in Next: @import '@receipt/tailwind-config/legacy'; @import '@receipt/tailwind-config/legacy/base.css';
  */
 
 @custom-variant dark (&:is(.dark *));

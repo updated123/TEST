@@ -295,6 +295,8 @@ export function PieSlice({
       );
       return () => clearTimeout(timeout);
     }
+
+    return undefined;
   }, [animate, sliceExpandDelay]);
 
   const arcData = arcs[index];

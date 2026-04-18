@@ -6,18 +6,21 @@ dist/
 *.tsbuildinfo
 .env
 .env.local
+.railway/
 .receipt/data/
 .receipt/factory/
 .receipt/resonate/
 .receipt/home/
 .receipt/docker/
 .receipt/tmp/
+data/
 lib/local/
 .cursor/rules/effect.mdc
 zero.db*
 effect-smol/
 next/
 zbugs/
-rift-main/
+receipt-main/
+.deploy-artifacts/
 # Sentry Config File
 .env.sentry-build-plugin

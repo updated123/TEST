@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { Button } from '@rift/ui/button'
+import { Button } from '@receipt/ui/button'
 import {
   Dialog,
   DialogContent,
@@ -9,8 +9,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@rift/ui/dialog'
-import { Form } from '@rift/ui/form'
+} from '@receipt/ui/dialog'
+import { Form } from '@receipt/ui/form'
 import {
   getFeatureAccessAction
   

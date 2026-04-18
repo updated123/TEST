@@ -1,0 +1,59 @@
+FROM oven/bun:1 AS bun-binary
+
+FROM node:20-bookworm-slim AS base
+
+ARG CODEX_VERSION=0.116.0
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV PATH="/app/.receipt/bin:/usr/local/bin:${PATH}"
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    awscli \
+    bash \
+    bubblewrap \
+    ca-certificates \
+    curl \
+    dumb-init \
+    git \
+    gh \
+    iproute2 \
+    jq \
+    lsof \
+    openssh-client \
+    procps \
+    psmisc \
+    python3 \
+    ripgrep \
+    sqlite3 \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY --from=bun-binary /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=bun-binary /usr/local/bin/bunx /usr/local/bin/bunx
+
+RUN npm install -g "@openai/codex@${CODEX_VERSION}"
+
+WORKDIR /app
+
+ENV PORT=8787
+ENV DATA_DIR=/app/.receipt/data
+ENV RECEIPT_DATA_DIR=/app/.receipt/data
+ENV JOB_BACKEND=local
+ENV RECEIPT_WORKDIR=/app
+ENV HOME=/app/.receipt/home
+ENV CODEX_HOME=/app/.receipt/home/.codex
+ENV RECEIPT_ISOLATED_CODEX_HOME_ROOT=/app/.receipt/home/.codex/runtime
+ENV RECEIPT_CODEX_BIN=codex
+
+COPY . .
+
+RUN bun install --frozen-lockfile \
+  && mkdir -p /app/.receipt/data /app/.receipt/home \
+  && chmod +x /app/.receipt/bin/receipt
+
+COPY deploy/receipt-entrypoint.sh /usr/local/bin/receipt-entrypoint.sh
+RUN chmod +x /usr/local/bin/receipt-entrypoint.sh
+
+EXPOSE 8787
+
+ENTRYPOINT ["/usr/bin/dumb-init", "--", "/usr/local/bin/receipt-entrypoint.sh"]

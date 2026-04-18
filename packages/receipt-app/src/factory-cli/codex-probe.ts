@@ -314,7 +314,14 @@ const runQueueProbe = async (
     });
     jobId = queued.id;
     pushSnapshot(snapshots, seen, snapshotFromQueueJob(queued, startedAt));
-    const deadline = Date.now() + opts.timeoutMs + 15_000;
+    /**
+     * Queued probes need extra observation time beyond the child Codex timeout:
+     * they still have to wait for worker pickup, queue bookkeeping, and final
+     * artifact/result persistence. Under heavy smoke-suite load the child can
+     * succeed while the queue status is still catching up, so keep a wider
+     * terminal-status window here than the direct probe path.
+     */
+    const deadline = Date.now() + opts.timeoutMs + Math.max(60_000, opts.timeoutMs);
     while (Date.now() <= deadline) {
       const current = await queue.getJob(jobId);
       if (current) {

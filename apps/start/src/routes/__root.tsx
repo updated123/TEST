@@ -2,10 +2,10 @@ import { HeadContent, Scripts, createRootRoute } from '@tanstack/react-router'
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { TanStackDevtools } from '@tanstack/react-devtools'
 import ZeroProvider from '../integrations/zero/provider'
-import { ThemeProvider } from '@rift/ui/hooks/useTheme'
-import { Toaster } from '@rift/ui/sonner'
-import { TooltipProvider } from '@rift/ui/tooltip'
-import { DirectionProvider, getLocaleDirection } from '@rift/ui/direction'
+import { ThemeProvider } from '@receipt/ui/hooks/useTheme'
+import { Toaster } from '@receipt/ui/sonner'
+import { TooltipProvider } from '@receipt/ui/tooltip'
+import { DirectionProvider, getLocaleDirection } from '@receipt/ui/direction'
 
 import appCss from '../styles.css?url'
 import { getLocale } from '@/paraglide/runtime.js'
@@ -60,8 +60,8 @@ function setFavicon(isDark) {
 `
 
 const DEFAULT_META = {
-  title: 'Rift',
-  description: 'Chat with ever AI Model',
+  title: 'Receipt',
+  description: 'Chat with every AI model',
 } as const
 
 export const Route = createRootRoute({

@@ -1,4 +1,5 @@
-import type { UIMessage } from 'ai'
+import type { TextStreamPart, ToolSet, UIMessage } from 'ai'
+import type { SharedV3ProviderOptions } from '@ai-sdk/provider'
 import type { ReadonlyJSONValue } from '@rocicorp/zero'
 import { Duration, Effect, Layer, ServiceMap } from 'effect'
 import type { ChatDomainError } from '../domain/errors'
@@ -86,15 +87,15 @@ function getResolvedCatalogModel(modelId: string) {
 }
 
 function withGatewayComplianceProviderOptions(input: {
-  readonly providerOptions?: Record<string, unknown>
+  readonly providerOptions?: SharedV3ProviderOptions
   readonly orgPolicy?: OrgAiPolicy
   readonly hasProviderKeyOverride?: boolean
-}): Record<string, unknown> | undefined {
+}): SharedV3ProviderOptions | undefined {
   const gatewayOptions =
     input.providerOptions?.gateway &&
     typeof input.providerOptions.gateway === 'object' &&
     !Array.isArray(input.providerOptions.gateway)
-      ? (input.providerOptions.gateway as Record<string, unknown>)
+      ? input.providerOptions.gateway
       : undefined
 
   const requireZdr = Boolean(input.orgPolicy?.complianceFlags.require_zdr)
@@ -1013,7 +1014,11 @@ export class ChatOrchestratorService extends ServiceMap.Service<
                 }),
               )
             },
-            messageMetadata: ({ part }: { part: any }) => {
+            messageMetadata: ({
+              part,
+            }: {
+              readonly part: TextStreamPart<ToolSet>
+            }) => {
               // Metadata is attached only for lifecycle events consumed by the client.
               if (part.type === 'start') {
                 return {

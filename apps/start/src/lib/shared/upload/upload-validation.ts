@@ -17,8 +17,6 @@ const CHAT_ATTACHMENT_ALLOWED_MIME_TYPES = new Set([
   'image/png',
   'image/webp',
   'image/svg+xml',
-  'text/markdown',
-  'text/x-markdown',
   'text/plain',
   'text/html',
   'application/xml',
@@ -30,6 +28,8 @@ const CHAT_ATTACHMENT_ALLOWED_MIME_TYPES = new Set([
   'application/vnd.oasis.opendocument.spreadsheet',
   'application/vnd.oasis.opendocument.text',
   'text/csv',
+  'text/markdown',
+  'text/x-markdown',
   'application/vnd.apple.numbers',
 ])
 
@@ -40,8 +40,6 @@ const CHAT_ATTACHMENT_ALLOWED_EXTENSIONS = new Set([
   'png',
   'webp',
   'svg',
-  'md',
-  'markdown',
   'txt',
   'html',
   'htm',
@@ -55,6 +53,8 @@ const CHAT_ATTACHMENT_ALLOWED_EXTENSIONS = new Set([
   'ods',
   'odt',
   'csv',
+  'md',
+  'markdown',
   'numbers',
 ])
 
@@ -85,8 +85,6 @@ export const CHAT_ATTACHMENT_UPLOAD_POLICY: UploadValidationPolicy = {
     '.png',
     '.webp',
     '.svg',
-    '.md',
-    '.markdown',
     '.txt',
     '.html',
     '.htm',
@@ -100,6 +98,8 @@ export const CHAT_ATTACHMENT_UPLOAD_POLICY: UploadValidationPolicy = {
     '.ods',
     '.odt',
     '.csv',
+    '.md',
+    '.markdown',
     '.numbers',
   ].join(','),
   allowedMimeTypes: CHAT_ATTACHMENT_ALLOWED_MIME_TYPES,

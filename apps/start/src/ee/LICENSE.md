@@ -1,7 +1,7 @@
-The Rift Enterprise License
+The Receipt Enterprise License
 Copyright (c) 2025 The Unreal Compound SA de CV
 
-With regard to the Rift Enterprise Software:
+With regard to the Receipt Enterprise Software:
 
 This software and associated documentation files (the "Software") may only be
 used in production if you have entered into a written commercial agreement with
@@ -20,6 +20,6 @@ This Commercial License applies only to the part of this Software that is not
 distributed under the AGPLv3 license. Any part of this Software that is
 distributed under the AGPLv3 license remains under AGPLv3.
 
-For all third party components incorporated into the Rift Enterprise Software,
+For all third party components incorporated into the Receipt Enterprise Software,
 those components are licensed under the original license provided by the owner
 of the applicable component.

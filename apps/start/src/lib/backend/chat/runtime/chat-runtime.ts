@@ -40,14 +40,18 @@ const messageStoreLayer = MessageStoreService.layer.pipe(
   Layer.provideMerge(OrgKnowledgeRepositoryService.layer),
   Layer.provideMerge(AttachmentRecordService.layer),
 )
+const modelPolicyLayer = ModelPolicyService.layer
+const threadLayer = ThreadService.layer.pipe(
+  Layer.provideMerge(modelPolicyLayer),
+)
 
 const dependencyLayer = Layer.mergeAll(
-  ThreadService.layer,
+  threadLayer,
   ChatSearchService.layer,
   messageStoreLayer,
   rateLimitLayer,
   FreeChatAllowanceService.layer,
-  ModelPolicyService.layer,
+  modelPolicyLayer,
   ToolPolicyService.layer,
   ToolRegistryService.layer,
   ModelGatewayService.layer,

@@ -60,13 +60,21 @@ const TestModelGatewayLive = Layer.succeed(ModelGatewayService, {
           totalTokens: 8,
         } satisfies LanguageModelUsage),
         providerMetadata: Promise.resolve(undefined),
-        toUIMessageStreamResponse: (options) => {
+        toUIMessageStreamResponse: <TUIMessage extends UIMessage>(options?: {
+          readonly generateMessageId?: (() => string) | undefined
+          readonly onFinish?: (result: {
+            readonly messages: TUIMessage[]
+            readonly isAborted: boolean
+            readonly responseMessage: TUIMessage
+            readonly isContinuation: boolean
+          }) => void | Promise<void>
+        }) => {
           const onFinish = options?.onFinish
           lastStreamRequest = {
             ...lastStreamRequest,
             generateMessageId: options?.generateMessageId,
           }
-          const assistantMessage: UIMessage = {
+          const assistantMessage = {
             id: 'assistant-1',
             role: 'assistant',
             parts: [
@@ -74,9 +82,9 @@ const TestModelGatewayLive = Layer.succeed(ModelGatewayService, {
               { type: 'text', text: 'Mocked assistant response' },
             ],
             metadata: { totalTokens: 8 },
-          }
+          } as TUIMessage
 
-          const finishedMessages = [...messages, assistantMessage]
+          const finishedMessages = [...messages, assistantMessage] as TUIMessage[]
 
           void onFinish?.({
             messages: finishedMessages,

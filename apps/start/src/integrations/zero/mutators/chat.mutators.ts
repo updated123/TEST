@@ -1,6 +1,7 @@
 import {
   defineMutator,
 } from '@rocicorp/zero'
+import type { Transaction } from '@rocicorp/zero'
 import { z } from 'zod'
 import type { AiContextWindowMode } from '@/lib/shared/ai-catalog'
 import { sanitizeThreadDisabledToolKeys } from '@/lib/shared/chat/tool-policy'
@@ -19,6 +20,7 @@ import {
 } from '@/lib/shared/chat-branching/branch-resolver'
 import type {BranchSelection} from '@/lib/shared/chat-branching/branch-resolver';
 import { isOrgMember, requireOrgContext } from '../org-access'
+import type { Schema as ZeroSchema } from '../schema'
 
 /**
  * Client-callable mutators only. All mutators here use ctx.userID for
@@ -151,7 +153,7 @@ function isThreadVisibleInContext(input: {
   return !threadOwnerOrgId
 }
 
-type BranchMutatorTx = any
+type BranchMutatorTx = Transaction<ZeroSchema>
 
 type BranchMutatorCtx = {
   readonly userID: string
@@ -160,7 +162,7 @@ type BranchMutatorCtx = {
 }
 
 async function loadScopedOwnedThread(input: {
-  readonly tx: any
+  readonly tx: BranchMutatorTx
   readonly ctx: {
     readonly userID: string
     readonly organizationId?: string
@@ -205,18 +207,9 @@ async function loadValidatedBranchThread(input: {
   readonly threadId: string
   readonly expectedBranchVersion: number
 }) {
-  const thread = (await input.tx.run(
+  const thread = await input.tx.run(
     zql.thread.where('threadId', input.threadId).one(),
-  )) as
-    | {
-        id: string
-        userId: string
-        ownerOrgId?: string | null
-        branchVersion: number
-        generationStatus: 'idle' | 'pending' | 'generation' | 'failed'
-        activeChildByParent?: Record<string, string> | null
-      }
-    | null
+  )
   if (!thread || thread.userId !== input.ctx.userID) {
     return null
   }
@@ -249,24 +242,24 @@ async function validateBranchSelection(
     readonly threadId: string
   } & BranchSelection,
 ): Promise<boolean> {
-  const parent = (await input.tx.run(
+  const parent = await input.tx.run(
     zql.message
       .where('threadId', input.threadId)
       .where('messageId', input.parentMessageId)
       .where('userId', input.ctx.userID)
       .one(),
-  )) as { messageId: string } | null
+  )
   if (input.parentMessageId !== ROOT_BRANCH_PARENT_KEY && !parent) {
     return false
   }
 
-  const child = (await input.tx.run(
+  const child = await input.tx.run(
     zql.message
       .where('threadId', input.threadId)
       .where('messageId', input.childMessageId)
       .where('userId', input.ctx.userID)
       .one(),
-  )) as { messageId: string; parentMessageId?: string | null } | null
+  )
   const parentMatch =
     input.parentMessageId === ROOT_BRANCH_PARENT_KEY
       ? !child?.parentMessageId

@@ -45,6 +45,13 @@ export default [
       // nested scopes; disabling this keeps lint signal focused on functional issues.
       'no-shadow': 'off',
       'pnpm/json-enforce-catalog': 'off',
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'TSAnyKeyword',
+          message: 'Use a stronger type than any.',
+        },
+      ],
       'no-restricted-imports': CANONICAL_LIB_ROOT_RULE,
     },
   },
@@ -161,6 +168,7 @@ export default [
       'eslint.config.js',
       'prettier.config.js',
       'src/paraglide/**',
+      'src/routeTree.gen.ts',
       '.output/**',
     ],
   },

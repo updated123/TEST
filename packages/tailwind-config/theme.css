@@ -1,13 +1,13 @@
 /**
- * @rift/tailwind-config — default Tailwind v4 theme (minimal, used by TanStack Start).
- * Import: @import '@rift/tailwind-config'; @import '@rift/tailwind-config/base.css';
- * Next.js (legacy): @import '@rift/tailwind-config/legacy'; @import '@rift/tailwind-config/legacy/base.css';
+ * @receipt/tailwind-config — default Tailwind v4 theme (minimal, used by TanStack Start).
+ * Import: @import '@receipt/tailwind-config'; @import '@receipt/tailwind-config/base.css';
+ * Next.js (legacy): @import '@receipt/tailwind-config/legacy'; @import '@receipt/tailwind-config/legacy/base.css';
  */
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  /* Geist is the only default type family used by Rift. */
+  /* Geist is the only default type family used by Receipt. */
   --font-geist: "Geist", system-ui, sans-serif;
   --font-geist-mono: "Geist Mono", ui-monospace, monospace;
 

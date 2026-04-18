@@ -6,8 +6,8 @@ import type {
   ReactElement,
   ReactNode,
 } from "react";
-import { Button } from "@rift/ui/button";
-import { cn } from "@rift/utils";
+import { Button } from "@receipt/ui/button";
+import { cn } from "@receipt/utils";
 import {
   CheckIcon,
   CopyIcon,

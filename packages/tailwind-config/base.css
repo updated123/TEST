@@ -1,6 +1,6 @@
 /**
- * @rift/tailwind-config — default base layer (minimal, used by TanStack Start).
- * Optional: @import '@rift/tailwind-config/base.css';
+ * @receipt/tailwind-config — default base layer (minimal, used by TanStack Start).
+ * Optional: @import '@receipt/tailwind-config/base.css';
  */
 
 @layer base {

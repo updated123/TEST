@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 import type { FactoryCloudProvider } from "./factory-cloud-context";
+import { resolveFactoryProfileRoot } from "./factory-chat-profiles";
 import { resolveBunRuntime } from "../lib/runtime-paths";
 
 const execFileAsync = promisify(execFile);
@@ -267,7 +268,8 @@ export const loadFactoryHelperCatalog = async (
   profileRoot: string,
   domain?: string,
 ): Promise<ReadonlyArray<FactoryHelperCatalogEntry>> => {
-  const catalogRoot = path.join(profileRoot, FACTORY_HELPER_CATALOG_RELATIVE_ROOT);
+  const resolvedProfileRoot = resolveFactoryProfileRoot(profileRoot);
+  const catalogRoot = path.join(resolvedProfileRoot, FACTORY_HELPER_CATALOG_RELATIVE_ROOT);
   const domains = domain
     ? [domain]
     : (await readdirIfPresent(catalogRoot))
@@ -334,10 +336,11 @@ export const loadFactoryHelperContext = async (input: {
   readonly domain?: string;
 }): Promise<FactoryHelperContext | undefined> => {
   if (!input.provider) return undefined;
+  const resolvedProfileRoot = resolveFactoryProfileRoot(input.profileRoot);
   const provider = input.provider;
   const queryText = helperCatalogQueryText(input);
   const tokens = keywordTokens(queryText);
-  const catalog = await loadFactoryHelperCatalog(input.profileRoot, input.domain ?? "infrastructure");
+  const catalog = await loadFactoryHelperCatalog(resolvedProfileRoot, input.domain ?? "infrastructure");
   const selectedHelpers = catalog
     .map((entry) => ({
       entry,
@@ -366,7 +369,7 @@ export const loadFactoryHelperContext = async (input: {
       score,
     }));
   return {
-    runnerPath: path.join(input.profileRoot, FACTORY_HELPER_RUNNER_RELATIVE_PATH),
+    runnerPath: path.join(resolvedProfileRoot, FACTORY_HELPER_RUNNER_RELATIVE_PATH),
     guidance: [
       "Run a matching checked-in helper first. If it answers the question, produce your result immediately.",
       "If no helper matches, run the equivalent raw CLI commands directly. Do not build a new helper just to answer a one-off question.",
@@ -445,7 +448,8 @@ export const runFactoryHelper = async (input: {
   readonly domain?: string;
   readonly helperArgs?: ReadonlyArray<string>;
 }): Promise<FactoryHelperResult> => {
-  const runnerPath = path.join(input.profileRoot, FACTORY_HELPER_RUNNER_RELATIVE_PATH);
+  const resolvedProfileRoot = resolveFactoryProfileRoot(input.profileRoot);
+  const runnerPath = path.join(resolvedProfileRoot, FACTORY_HELPER_RUNNER_RELATIVE_PATH);
   const args = [
     runnerPath,
     "run",
@@ -460,7 +464,7 @@ export const runFactoryHelper = async (input: {
   ];
   try {
     const { stdout } = await execFileAsync("python3", args, {
-      cwd: input.profileRoot,
+      cwd: resolvedProfileRoot,
       encoding: "utf-8",
       maxBuffer: 16 * 1024 * 1024,
       env: helperRuntimeEnv({

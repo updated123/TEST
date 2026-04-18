@@ -1,0 +1,21 @@
+FROM oven/bun:1 AS runtime
+
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY . .
+
+RUN bun install --frozen-lockfile \
+  && set -e; \
+    if [ -d node_modules/@rocicorp/zero-sqlite3 ]; then \
+      cd node_modules/@rocicorp/zero-sqlite3 && npm run install; \
+    else \
+      cd node_modules/.bun/@rocicorp+zero-sqlite3@*/node_modules/@rocicorp/zero-sqlite3 && npm run install; \
+    fi
+
+COPY deploy/zero-cache-entrypoint.sh /usr/local/bin/zero-cache-entrypoint.sh
+RUN chmod +x /usr/local/bin/zero-cache-entrypoint.sh
+
+EXPOSE 4848
+
+ENTRYPOINT ["/usr/local/bin/zero-cache-entrypoint.sh"]

@@ -2,17 +2,17 @@
 
 import { useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
-import { DataTable } from '@rift/ui/data-table'
-import type { DataTableColumnDef } from '@rift/ui/data-table'
-import { Avatar, AvatarFallback, AvatarImage } from '@rift/ui/avatar'
-import { Badge } from '@rift/ui/badge'
-import { Button } from '@rift/ui/button'
+import { DataTable } from '@receipt/ui/data-table'
+import type { DataTableColumnDef } from '@receipt/ui/data-table'
+import { Avatar, AvatarFallback, AvatarImage } from '@receipt/ui/avatar'
+import { Badge } from '@receipt/ui/badge'
+import { Button } from '@receipt/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from '@rift/ui/dropdown-menu'
+} from '@receipt/ui/dropdown-menu'
 import { ArrowUpDown, MoreVertical } from 'lucide-react'
 import { ContentPage } from '@/components/layout'
 import type { SingularityOrganizationListItem } from '@/ee/singularity/shared/singularity-admin'

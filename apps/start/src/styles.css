@@ -1,5 +1,5 @@
-@import '@rift/tailwind-config';
-@import '@rift/tailwind-config/base.css';
+@import '@receipt/tailwind-config';
+@import '@receipt/tailwind-config/base.css';
 @import 'tailwindcss';
 @import 'streamdown/styles.css';
 @import './streamdown.css';

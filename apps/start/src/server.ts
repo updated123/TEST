@@ -2,7 +2,7 @@ import { paraglideMiddleware } from './paraglide/server.js'
 import handler from '@tanstack/react-start/server-entry'
 
 /**
- * Middleware to redirect www.rift.mx to rift.mx (naked domain).
+ * Middleware to normalize `www.` hosts back to the naked deployment domain.
  */
 function wwwRedirectMiddleware(
   request: Request,

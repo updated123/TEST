@@ -27,6 +27,7 @@ vi.mock('@/lib/backend/byok/infra/provider-key-store', () => ({
 
 describe('ByokExecutorService', () => {
   beforeEach(() => {
+    vi.resetModules()
     mockCanUseOrganizationProviderKeys.mockReset()
     mockGetOrgAiPolicy.mockReset()
     mockUpsertOrgAiPolicy.mockReset()

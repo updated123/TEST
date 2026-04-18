@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType } from 'react'
-import { ThemeToggle } from '@rift/ui/theme-toggle'
-import { useMediaQuery } from '@rift/ui/hooks/useMediaQuery'
+import { ThemeToggle } from '@receipt/ui/theme-toggle'
+import { useMediaQuery } from '@receipt/ui/hooks/useMediaQuery'
 import {
   CHAT_AREA_KEY,
   getCurrentArea,
@@ -12,10 +12,10 @@ import {
 import { SidebarAreaPanel } from '@/components/layout/sidebar/sidebar-area-panel'
 import { ORG_SETTINGS_AREA_KEY } from '@/routes/(app)/_layout/organization/settings/-organization-settings-nav'
 import { UserProfileAvatar } from '@/components/layout/user-profile-avatar'
-import { Button } from '@rift/ui/button'
-import { directionClass, useDirection } from '@rift/ui/direction'
-import { SidebarGroupTooltip } from '@rift/ui/tooltip'
-import { cn } from '@rift/utils'
+import { Button } from '@receipt/ui/button'
+import { directionClass, useDirection } from '@receipt/ui/direction'
+import { SidebarGroupTooltip } from '@receipt/ui/tooltip'
+import { cn } from '@receipt/utils'
 import { useAppAuth } from '@/lib/frontend/auth/use-auth'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { isSingularityOrganizationId } from '@/ee/singularity/shared/singularity'

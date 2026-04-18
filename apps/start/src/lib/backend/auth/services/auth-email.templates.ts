@@ -55,7 +55,7 @@ export type BuildAuthActionLinkTemplateInput = {
   subjectLine: string
 }
 
-const EMAIL_BRAND_NAME = 'Rift'
+const EMAIL_BRAND_NAME = 'Receipt'
 const EMAIL_BACKGROUND = 'transparent'
 const EMAIL_SURFACE = '#ffffff'
 const EMAIL_TEXT_PRIMARY = '#18181b'

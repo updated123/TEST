@@ -748,7 +748,7 @@ const factoryRunner = createAgentRunner({
     factoryService,
     dataDir: DATA_DIR,
     repoRoot: factoryService.git.repoRoot,
-    profileRoot: process.cwd(),
+    profileRoot: WORKSPACE_ROOT,
   },
 });
 
@@ -1419,7 +1419,7 @@ const routes = await loadAgentRoutes({
     memoryTools,
     delegationTools,
     factoryService,
-    profileRoot: process.cwd(),
+    profileRoot: WORKSPACE_ROOT,
   },
 });
 

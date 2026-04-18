@@ -4,10 +4,10 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { motion } from 'motion/react'
 import { m } from '@/paraglide/messages.js'
-import { Button } from '@rift/ui/button'
-import { InputOTP, InputOTPGroup, InputOTPSlot } from '@rift/ui/input-otp'
-import { Label } from '@rift/ui/label'
-import { cn } from '@rift/utils'
+import { Button } from '@receipt/ui/button'
+import { InputOTP, InputOTPGroup, InputOTPSlot } from '@receipt/ui/input-otp'
+import { Label } from '@receipt/ui/label'
+import { cn } from '@receipt/utils'
 import {
   cardVariants,
   menuCardButtonVariants,

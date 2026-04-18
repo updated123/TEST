@@ -1,22 +1,25 @@
-<h1 align="center">Rift</h1>
+<h1 align="center">Receipt</h1>
 <p align="center">High-performance AI chat infrastructure built for teams.</p>
 
 <p align="center">
-  <a href="https://rift.mx"><strong>Website</strong></a> ·
   <a href="#self-hosting"><strong>Deploy on Railway</strong></a> ·
   <a href="#self-hosting"><strong>Self-hosting</strong></a> ·
-  <a href="./DEVELOPMENT.md"><strong>Local Development</strong></a>
+  <a href="./DEVELOPMENT.md"><strong>Local Development</strong></a> ·
+  <a href="./architecture.md"><strong>Architecture</strong></a> ·
+  <a href="./docs/README.md"><strong>Runtime Docs</strong></a>
 </p>
 
 ## Introduction
 
-Rift is a Bun + TanStack platform designed to make AI chat feel instant.
+Receipt is a Bun + TanStack platform designed to make AI chat feel instant.
 
 The core product goal is simple: maximize responsiveness and quality-of-life while preserving native provider behavior and enterprise-grade workspace controls.
 
-Rift is built around TanStack Start, Rocicorp Zero for sync-first state and realtime updates, and the AI SDK for multi-provider support.
+Receipt is built around TanStack Start, Rocicorp Zero for sync-first state and realtime updates, and the AI SDK for multi-provider support.
 
-![Rift chat app screenshot](https://github.com/user-attachments/assets/3b5adbbd-06ef-4e8b-b6ae-7bafc5afdc61)
+The integrated repo also includes the upstream Receipt runtime documentation under [`architecture.md`](./architecture.md) and [`docs/`](./docs/README.md), including Factory, memory, and API references copied from the original Receipt codebase.
+
+![Receipt chat app screenshot](https://github.com/user-attachments/assets/3b5adbbd-06ef-4e8b-b6ae-7bafc5afdc61)
 
 ## Features
 
@@ -35,7 +38,7 @@ Rift is built around TanStack Start, Rocicorp Zero for sync-first state and real
 
 ## Tech Stack
 
-Rift is centered around this stack:
+Receipt is centered around this stack:
 
 - [Bun](https://bun.sh/) - runtime, package management, and scripts
 - [TanStack Start](https://tanstack.com/start) + [TanStack Router](https://tanstack.com/router) - full-stack React architecture
@@ -54,17 +57,77 @@ Additional platform technologies:
 
 ## Self-Hosting
 
-Rift is deployable via a Railway template.
+Receipt's canonical self-hosting path is Railway for the app services plus Cloudflare for the markdown-converter Worker.
 
-[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/rift-1?referralCode=0pCHYK&utm_medium=integration&utm_source=template&utm_campaign=github)
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy?utm_medium=integration&utm_source=template&utm_campaign=github)
 
-More self-hosting deployment options will be documented soon.
+### One-command deploy
+
+The repository includes a CI-safe deployment entrypoint that deploys:
+
+- `receipt-web`
+- `receipt-zero-cache`
+- `receipt`
+- Railway managed `postgres`
+- Railway managed `redis`
+- the Cloudflare markdown-converter Worker
+
+Embeddings are disabled in this deployment path, so Qdrant is intentionally out of scope for v1.
+
+1. Copy the deploy contract:
+
+```bash
+cp deploy/production.env.example deploy/production.env
+```
+
+2. Fill in the required secrets and storage settings.
+
+3. Run:
+
+```bash
+bun run deploy:all
+```
+
+### Requirements
+
+- `bun`
+- `docker`
+- `node` / `npx`
+- Railway access via `RAILWAY_TOKEN`
+- Cloudflare access via `CLOUDFLARE_API_TOKEN`
+- `OPENAI_API_KEY` for Receipt runtime features
+- object storage credentials for either `s3_compatible` or `cloudflare_r2`
+
+### What the script does
+
+- validates env + local toolchain
+- runs `bun run receipt:build` and `bun run build`
+- validates all three Dockerfiles locally
+- creates or reuses Railway services and the Receipt volume
+- deploys the markdown Worker and injects its URL/token into the app
+- runs `apps/start`'s production-safe `zero:migrate`
+- deploys `receipt-zero-cache`, then `receipt`, then `receipt-web`
+- runs public smoke checks against `/health`, `/healthz`, `/receipt`, and `/factory`
+
+### What it does not deploy in v1
+
+- Qdrant / embedding infrastructure
+- Stripe / cloud billing flows
+- Resonate-backed Receipt topology
+
+### Rollback
+
+Rollback is handled in Railway by redeploying the prior release for the affected service:
+
+```bash
+npx -y @railway/cli service redeploy <service-name>
+```
 
 ## Repository Overview
 
 This repository is a Bun + Turborepo monorepo.
 
-- `apps/start/` - Primary Rift web app (TanStack Start + Vite)
+- `apps/start/` - Primary Receipt web app (TanStack Start + Vite)
 - `packages/ui/` - Shared UI components
 - `packages/utils/` - Shared utilities
 - `packages/chat-scroll/` - Chat scrolling primitives
@@ -76,9 +139,19 @@ This repository is a Bun + Turborepo monorepo.
 
 For detailed setup instructions, see **[DEVELOPMENT.md](./DEVELOPMENT.md)**.
 
+### Start the full local stack
+
+To start local Postgres, Receipt, Zero cache, and the Receipt web app together under one foreground supervisor:
+
+```bash
+bun run start:all
+```
+
+The script writes per-process logs under `.deploy-artifacts/start-all/<timestamp>/` and shuts every child process down when you stop it. Set `START_ALL_POSTGRES=0` if you already have Postgres running, and set `START_ALL_ENV_FILE=/absolute/path/to/.env` if you want to layer in an extra env file before launch.
+
 ### Setting up the Markdown Converter Worker (Required for file attachments)
 
-Rift uses a Cloudflare Worker to convert uploaded files (PDFs, documents, etc.) to markdown. To set it up:
+Receipt uses a Cloudflare Worker to convert uploaded files (PDFs, documents, etc.) to markdown. To set it up:
 
 ```bash
 bun setup:markdown-worker
@@ -104,7 +177,7 @@ Contributions are welcome.
 
 ## License
 
-Rift is an open-core repository. The core technology is fully open source
+Receipt is an open-core repository. The core technology is fully open source
 under the GNU Affero General Public License v3.0 (AGPL-3.0), and the
 enterprise surface under `apps/start/src/routes/(ee)` and `apps/start/src/ee`
 is covered by a separate commercial license.

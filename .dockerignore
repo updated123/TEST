@@ -1,0 +1,14 @@
+.git
+.railway
+.turbo
+node_modules
+**/node_modules
+.receipt/data
+.receipt/factory
+.receipt/resonate
+.receipt/home
+.receipt/tmp
+apps/start/.output
+packages/receipt-app/dist
+dist
+.deploy-artifacts

@@ -1166,6 +1166,7 @@ export const createFactoryServiceRuntime = (
     codexExecutor: new LocalCodexExecutor({ bin: opts.codexBin }),
     memoryTools,
     repoRoot: opts.repoRoot,
+    profileRoot: opts.repoRoot,
     repoSlotConcurrency: opts.repoSlotConcurrency,
     redriveQueuedJob: opts.redriveQueuedJob,
     onObjectiveHandoff: opts.onObjectiveHandoff,

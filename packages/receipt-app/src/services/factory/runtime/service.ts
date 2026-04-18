@@ -57,6 +57,7 @@ import {
   assertFactoryProfileCreateModeAllowed,
   assertFactoryProfileDispatchActionAllowed,
   repoKeyForRoot,
+  resolveFactoryProfileRoot,
   resolveFactoryChatProfile,
 } from "../../factory-chat-profiles";
 import {
@@ -285,7 +286,6 @@ import { isSqliteLockError } from "../../../db/client";
 
 const FACTORY_STREAM_PREFIX = "factory/objectives";
 const DEFAULT_CHECKS = ["bun run build"] as const;
-const DEFAULT_FACTORY_PROFILE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 export const FACTORY_CONTROL_AGENT_ID = "factory-control";
 export const FACTORY_MONITOR_AGENT_ID = "factory-monitor";
 const OBJECTIVE_CONTROL_REDRIVE_AGE_MS = 30_000;
@@ -832,7 +832,7 @@ export class FactoryService {
       dataDir: opts.dataDir,
       repoRoot: resolveRepoRoot(opts.repoRoot),
     });
-    this.profileRoot = path.resolve(opts.profileRoot ?? DEFAULT_FACTORY_PROFILE_ROOT);
+    this.profileRoot = resolveFactoryProfileRoot(opts.profileRoot, opts.repoRoot);
     this.repoSlotConcurrency = Number.isFinite(opts.repoSlotConcurrency)
       ? Math.max(1, Math.floor(opts.repoSlotConcurrency as number))
       : 1;

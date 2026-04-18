@@ -3,7 +3,7 @@ import { useRender } from "@base-ui/react/use-render"
 import { cva, type VariantProps } from "class-variance-authority"
 import type { ReactElement } from "react"
 
-import { cn } from "@rift/utils"
+import { cn } from "@receipt/utils"
 
 const badgeVariants = cva(
   "h-5 gap-1 rounded-4xl border border-transparent px-2 py-0.5 text-xs font-medium transition-all has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&>svg]:size-3! inline-flex items-center justify-center w-fit whitespace-nowrap shrink-0 [&>svg]:pointer-events-none focus-visible:border-border-strong focus-visible:ring-border-strong/50 focus-visible:ring-[3px] aria-invalid:ring-foreground-error/20 aria-invalid:border-foreground-error overflow-hidden group/badge",

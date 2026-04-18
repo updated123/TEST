@@ -2,8 +2,8 @@
 
 import { Navigate } from '@tanstack/react-router'
 import { motion } from 'motion/react'
-import { Button } from '@rift/ui/button'
-import { Avatar, AvatarFallback } from '@rift/ui/avatar'
+import { Button } from '@receipt/ui/button'
+import { Avatar, AvatarFallback } from '@receipt/ui/avatar'
 import { AlertTriangle, Check } from 'lucide-react'
 import {
   cardVariants,

@@ -1,6 +1,7 @@
 import {
   defineMutator,
 } from '@rocicorp/zero'
+import type { Transaction } from '@rocicorp/zero'
 import { z } from 'zod'
 import { AI_CATALOG_BY_ID, AI_MODELS_BY_PROVIDER } from '@/lib/shared/ai-catalog'
 import { TOOL_CATALOG_BY_KEY } from '@/lib/shared/ai-catalog/tool-catalog'
@@ -15,6 +16,7 @@ import type {WorkspaceFeatureId} from '@/lib/shared/access-control';
 import { isChatModeId } from '@/lib/shared/chat-modes'
 import { isAdminRole } from '@/lib/shared/auth/roles'
 import { requireOrgContext } from '../org-access'
+import type { Schema as ZeroSchema } from '../schema'
 import { zql } from '../zql'
 
 const toggleProviderPolicyArgs = z.object({
@@ -89,10 +91,7 @@ type OrgPolicySnapshot = {
   enforcedModeId?: string | null
 }
 
-type OrgEntitlementRow = {
-  planId?: string
-  effectiveFeatures?: Record<WorkspaceFeatureId, boolean>
-}
+type OrgPolicyMutatorTx = Transaction<ZeroSchema>
 
 /** De-duplicates identifiers while preserving insertion order. */
 function unique(values: readonly string[]): string[] {
@@ -115,10 +114,6 @@ type OrgMutatorContext = {
   readonly isAnonymous: boolean
 }
 
-type MemberRoleRow = {
-  role?: string
-}
-
 /**
  * Server-side org-policy writes must verify the caller against the current
  * membership row rather than relying solely on Zero context. The client context
@@ -130,7 +125,7 @@ type MemberRoleRow = {
  * the membership row yet, the server pass remains the source of truth.
  */
 async function requireOrgPolicyAdmin(args: {
-  tx: any
+  tx: OrgPolicyMutatorTx
   ctx: OrgMutatorContext
 }): Promise<{ organizationId: string; userID: string }> {
   const scoped = requireOrgContext(
@@ -144,7 +139,7 @@ async function requireOrgPolicyAdmin(args: {
         .where('organizationId', scoped.organizationId)
         .where('userId', scoped.userID)
         .one(),
-    ) as MemberRoleRow | null | undefined
+    )
 
     if (cachedMembership?.role && isAdminRole(cachedMembership.role)) {
       return scoped
@@ -158,7 +153,7 @@ async function requireOrgPolicyAdmin(args: {
       .where('organizationId', scoped.organizationId)
       .where('userId', scoped.userID)
       .one(),
-  ) as MemberRoleRow | null | undefined
+  )
 
   if (!membership?.role || !isAdminRole(membership.role)) {
     throw new Error('Only workspace owners or admins can manage organization settings.')
@@ -168,13 +163,13 @@ async function requireOrgPolicyAdmin(args: {
 }
 
 async function requireOrgFeature(args: {
-  tx: any
+  tx: OrgPolicyMutatorTx
   organizationId: string
   feature: WorkspaceFeatureId
 }) {
   const entitlement = await args.tx.run(
     zql.orgEntitlementSnapshot.where('organizationId', args.organizationId).one(),
-  ) as OrgEntitlementRow | null | undefined
+  )
 
   const effectiveFeatures
     = entitlement?.effectiveFeatures
@@ -221,53 +216,7 @@ function toSnapshot(row?: OrgPolicyRow): OrgPolicySnapshot {
  * Inserts when no row exists for the org yet, otherwise updates in-place.
  */
 async function persistOrgPolicy(args: {
-  tx: {
-    mutate: {
-      orgAiPolicy: {
-        insert: (row: {
-          id: string
-          organizationId: string
-          disabledProviderIds: readonly string[]
-          disabledModelIds: readonly string[]
-          complianceFlags: Record<string, boolean>
-          providerNativeToolsEnabled: boolean
-          externalToolsEnabled: boolean
-          disabledToolKeys: readonly string[]
-          orgKnowledgeEnabled: boolean
-          providerKeyStatus: {
-            syncedAt: number
-            hasAnyProviderKey: boolean
-            providers: {
-              openai: boolean
-              anthropic: boolean
-            }
-          }
-          enforcedModeId?: string | null
-          updatedAt: number
-        }) => Promise<void>
-        update: (row: {
-          id: string
-          disabledProviderIds: readonly string[]
-          disabledModelIds: readonly string[]
-          complianceFlags: Record<string, boolean>
-          providerNativeToolsEnabled: boolean
-          externalToolsEnabled: boolean
-          disabledToolKeys: readonly string[]
-          orgKnowledgeEnabled: boolean
-          providerKeyStatus: {
-            syncedAt: number
-            hasAnyProviderKey: boolean
-            providers: {
-              openai: boolean
-              anthropic: boolean
-            }
-          }
-          enforcedModeId?: string | null
-          updatedAt: number
-        }) => Promise<void>
-      }
-    }
-  }
+  tx: OrgPolicyMutatorTx
   organizationId: string
   existing?: OrgPolicyRow
   next: OrgPolicySnapshot

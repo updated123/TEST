@@ -33,6 +33,8 @@ const migrationsDir = join(appDir, 'zero', 'migrations')
 const MIGRATION_TABLE = 'zero_schema_migrations'
 const LOCK_KEY = 4_123_771
 const BASELINE_SCHEMA_FILE = 'schema.sql'
+const DEFAULT_RECEIPT_REPO_KEY = 'receiptfactory'
+const RECEIPT_REPO_KEY_PLACEHOLDER = '__RECEIPT_REPO_KEY__'
 
 async function loadEnv(): Promise<void> {
   const envLocal = join(appDir, '.env.local')
@@ -57,6 +59,28 @@ async function loadEnv(): Promise<void> {
 
 function checksum(input: string): string {
   return createHash('sha256').update(input).digest('hex')
+}
+
+function resolveReceiptRepoKey(): string {
+  const configured = process.env.RECEIPT_REPO_KEY?.trim()
+  return configured || DEFAULT_RECEIPT_REPO_KEY
+}
+
+/**
+ * Some compatibility-bridge migrations need a stable repo key that matches the
+ * embedded Receipt runtime. We substitute that value at migration time so the
+ * checked-in SQL stays environment-agnostic while the applied trigger body is
+ * deterministic for the current deployment.
+ */
+function prepareMigrationSql(sql: string): string {
+  if (!sql.includes(RECEIPT_REPO_KEY_PLACEHOLDER)) {
+    return sql
+  }
+  const escapedRepoKey = resolveReceiptRepoKey().replaceAll('\'', '\'\'')
+  return sql.replaceAll(
+    RECEIPT_REPO_KEY_PLACEHOLDER,
+    `'${escapedRepoKey}'`,
+  )
 }
 
 const ZERO_PUBLICATION_SQL = `CREATE PUBLICATION zero_data FOR TABLE "user", organization, member, threads, messages, org_ai_policy, attachments, org_billing_account, org_subscription, org_entitlement_snapshot, org_member_access, receipt_streams, receipt_receipts, receipt_branches, receipt_projection_offsets, receipt_change_log, receipt_job_projection, receipt_job_pending_commands, receipt_objective_projection, receipt_chat_context_projection, receipt_session_messages, receipt_memory_entries, receipt_memory_accesses, receipt_memory_embeddings`
@@ -202,7 +226,7 @@ async function main(): Promise<void> {
     )
 
     const schemaPath = join(migrationsDir, BASELINE_SCHEMA_FILE)
-    const schemaSql = await readFile(schemaPath, 'utf-8')
+    const schemaSql = prepareMigrationSql(await readFile(schemaPath, 'utf-8'))
     const shouldBootstrapSchema = !threadsTable.rows[0]?.exists
 
     if (shouldBootstrapSchema) {
@@ -219,7 +243,7 @@ async function main(): Promise<void> {
 
     for (const filename of files) {
       const fullPath = join(migrationsDir, filename)
-      const sql = await readFile(fullPath, 'utf-8')
+      const sql = prepareMigrationSql(await readFile(fullPath, 'utf-8'))
       await applyMigration(client, filename, sql)
     }
 

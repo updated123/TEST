@@ -1,7 +1,7 @@
 import { convertToModelMessages, smoothStream, streamText } from 'ai'
+import type { SharedV3ProviderOptions } from '@ai-sdk/provider'
 import type {
-  IdGenerator,
-  LanguageModelUsage,
+  StreamTextResult,
   ToolSet,
   UIMessage,
 } from 'ai'
@@ -22,7 +22,9 @@ import { sanitizeMessagesForModel } from './model-prompt'
  */
 const SYSTEM_PROMPT = 'You are a helpful assistant.'
 
-type ProviderApiKeyOverride = {
+type RuntimeProviderOptions = SharedV3ProviderOptions
+
+export type ProviderApiKeyOverride = {
   readonly providerId: 'openai' | 'anthropic'
   readonly apiKey: string
 }
@@ -32,7 +34,7 @@ type ProviderApiKeyOverride = {
  * IDs as plain strings. When org BYOK override is active we switch to a
  * provider instance bound to the organization API key to prevent fallback.
  */
-function resolveRuntimeModel(input: {
+export function resolveRuntimeModel(input: {
   readonly modelId: string
   readonly providerApiKeyOverride?: ProviderApiKeyOverride
 }) {
@@ -58,26 +60,10 @@ function resolveRuntimeModel(input: {
 }
 
 /** Minimal stream contract consumed by chat orchestration. */
-export type ModelStreamResult = {
-  readonly totalUsage: PromiseLike<LanguageModelUsage>
-  readonly providerMetadata: PromiseLike<Record<string, unknown> | undefined>
-  readonly toUIMessageStreamResponse: (options?: {
-    readonly originalMessages?: UIMessage[]
-    readonly generateMessageId?: IdGenerator
-    readonly headers?: HeadersInit
-    readonly onError?: (error: unknown) => string
-    readonly consumeSseStream?: (options: {
-      readonly stream: ReadableStream<string>
-    }) => PromiseLike<void> | void
-    readonly messageMetadata?: (options: { part: unknown }) => unknown
-    readonly onFinish?: (event: {
-      readonly messages: UIMessage[]
-      readonly isAborted: boolean
-      readonly responseMessage: UIMessage
-      readonly isContinuation: boolean
-    }) => Promise<void> | void
-  }) => Response
-}
+export type ModelStreamResult = Pick<
+  StreamTextResult<ToolSet, never>,
+  'totalUsage' | 'providerMetadata' | 'toUIMessageStreamResponse'
+>
 
 /** Service contract for starting model streams. */
 export type ModelGatewayServiceShape = {
@@ -89,7 +75,7 @@ export type ModelGatewayServiceShape = {
     readonly requestId: string
     readonly tools: ToolSet
     readonly activeTools?: readonly string[]
-    readonly providerOptions?: Record<string, unknown>
+    readonly providerOptions?: RuntimeProviderOptions
     readonly reasoningEffort?:
       | 'none'
       | 'minimal'
@@ -131,7 +117,7 @@ export class ModelGatewayService extends ServiceMap.Service<
         readonly requestId: string
         readonly tools: ToolSet
         readonly activeTools?: readonly string[]
-        readonly providerOptions?: Record<string, unknown>
+        readonly providerOptions?: RuntimeProviderOptions
         readonly reasoningEffort?:
           | 'none'
           | 'minimal'
@@ -158,7 +144,7 @@ export class ModelGatewayService extends ServiceMap.Service<
               messages: modelMessages,
               tools,
               activeTools: activeTools ? [...activeTools] : undefined,
-              providerOptions: providerOptions as any,
+              providerOptions,
               maxOutputTokens:
                 reasoningEffort === 'high' ||
                 reasoningEffort === 'xhigh' ||
@@ -178,7 +164,7 @@ export class ModelGatewayService extends ServiceMap.Service<
               // AI SDK defaults to `console.error` for stream errors; we disable that
               // because chat-orchestrator emits structured, normalized wide events.
               onError: () => {},
-            }) as unknown as ModelStreamResult
+            })
           },
           catch: (error) => {
             const message = toReadableErrorMessage(

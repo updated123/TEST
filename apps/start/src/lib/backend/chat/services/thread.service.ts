@@ -19,6 +19,8 @@ import { getMemoryState } from '../infra/memory/state'
 import { zql } from '../infra/zero/db'
 import { ZeroDatabaseService } from '@/lib/backend/server-effect/services/zero-database.service'
 import { requireMessagePersistenceDb } from './message-persistence-db'
+import { resolveRuntimeModel } from './model-gateway.service'
+import { ModelPolicyService } from './model-policy.service'
 
 /**
  * Thread lifecycle and authorization checks.
@@ -125,6 +127,7 @@ export class ThreadService extends ServiceMap.Service<
     this,
     Effect.gen(function* () {
       const zeroDatabase = yield* ZeroDatabaseService
+      const modelPolicy = yield* ModelPolicyService
 
       const loadDb = Effect.fn('ThreadService.loadDb')(function* ({
         requestId,
@@ -367,10 +370,23 @@ export class ThreadService extends ServiceMap.Service<
             if (thread.userSetTitle) return
             if (thread.title !== DEFAULT_THREAD_TITLE) return
 
+            const titleModelResolution = yield* modelPolicy.resolveThreadModel({
+              threadId,
+              organizationId: thread.ownerOrgId ?? undefined,
+              threadModel: thread.model,
+              threadReasoningEffort: thread.reasoningEffort ?? undefined,
+              requestedModelId: readConfiguredTitleGenerationModelId(),
+              requestId,
+            })
+
             const generation = yield* Effect.tryPromise({
               try: async () => {
                 return generateText({
-                  model: TITLE_GENERATION_MODEL,
+                  model: resolveRuntimeModel({
+                    modelId: titleModelResolution.modelId,
+                    providerApiKeyOverride:
+                      titleModelResolution.providerApiKeyOverride,
+                  }),
                   prompt: `You are an expert title generator. You are given a message and you need to generate a short title based on it.
 - you will generate a short 3-4 words title based on the first message a user begins a conversation with
 - the title should creative and unique
@@ -917,9 +933,30 @@ User message: ${trimmedMessage}`,
     ),
   })
 }
-const TITLE_GENERATION_MODEL = 'meta/llama-4-maverick'
+const DEFAULT_TITLE_GENERATION_MODEL = 'meta/llama-4-maverick'
 const MAX_USER_MESSAGE_LENGTH = 200
 const MAX_TITLE_WORDS = 8
+
+/**
+ * Title generation should stay aligned with the thread's already-resolved model
+ * by default. An explicit env override remains available for operators who want
+ * a dedicated title model, but provider-only/self-hosted deployments should not
+ * fail just because the old gateway-only default model is unavailable.
+ */
+export function resolveTitleGenerationModelId(input?: {
+  readonly threadModel?: string | null
+}): string {
+  const configured = readConfiguredTitleGenerationModelId()
+  if (configured) return configured
+  const threadModel = input?.threadModel?.trim()
+  if (threadModel) return threadModel
+  return DEFAULT_TITLE_GENERATION_MODEL
+}
+
+function readConfiguredTitleGenerationModelId(): string | undefined {
+  const configured = process.env.CHAT_TITLE_GENERATION_MODEL?.trim()
+  return configured ? configured : undefined
+}
 const MAX_TITLE_LENGTH = 50
 
 /** Limits prompt size sent to title generation without losing first-message intent. */

@@ -27,7 +27,12 @@ type ViewHelpers<Receipts extends ReceiptMap> = {
   readonly chain: () => Chain<AnyEvent>;
 };
 
-type MergeResult = ReturnType<typeof runMergePolicy<any, any>>;
+type MergeContext<View> = {
+  readonly view: View;
+  readonly chain: Chain<AnyEvent>;
+  readonly runId: string;
+};
+type MergeResult = ReturnType<typeof runMergePolicy<MergeContext<unknown>, unknown>>;
 type BufferedEvent = {
   readonly type: string;
   readonly body: Record<string, unknown>;
@@ -62,7 +67,7 @@ export type ModernAgentSpec<
   readonly view: (helpers: ViewHelpers<Receipts>) => View;
   readonly actions: (deps: Deps) => ReadonlyArray<AgentAction<View, <K extends keyof Receipts & string>(type: K, body: ReceiptBody<Receipts[K]>) => Promise<void> | void>>;
   readonly goal: (ctx: { readonly view: View }) => boolean;
-  readonly mergePolicy?: MergePolicy<{ readonly view: View; readonly chain: Chain<AnyEvent>; readonly runId: string }, any>;
+  readonly mergePolicy?: MergePolicy<MergeContext<View>, unknown>;
   readonly onMergeResult?: (ctx: {
     readonly view: View;
     readonly chain: Chain<AnyEvent>;

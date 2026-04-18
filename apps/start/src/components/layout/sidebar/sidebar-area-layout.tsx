@@ -1,5 +1,5 @@
-import { directionClass, useDirection } from '@rift/ui/direction'
-import { cn } from '@rift/utils'
+import { directionClass, useDirection } from '@receipt/ui/direction'
+import { cn } from '@receipt/utils'
 import type { ReactNode } from 'react'
 import type { NavSection } from './app-sidebar-nav.config'
 import { SidebarNavItem } from './sidebar-nav-item'

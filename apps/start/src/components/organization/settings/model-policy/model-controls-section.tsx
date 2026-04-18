@@ -1,6 +1,6 @@
 'use client'
 
-import { Form } from '@rift/ui/form'
+import { Form } from '@receipt/ui/form'
 import type { WorkspaceFeatureAccessState } from '@/lib/shared/access-control'
 import { getFeatureAccessFormProps } from '@/components/organization/settings/feature-access-form-helpers'
 import { m } from '@/paraglide/messages.js'

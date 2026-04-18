@@ -1,4 +1,4 @@
-import { cn } from '@rift/utils'
+import { cn } from '@receipt/utils'
 import type {
   SidebarNavAreaConfig,
   SidebarNavAreas,

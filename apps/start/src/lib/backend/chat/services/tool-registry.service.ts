@@ -1,4 +1,5 @@
 import type { ToolSet } from 'ai'
+import type { SharedV3ProviderOptions } from '@ai-sdk/provider'
 import { Effect, Layer, ServiceMap } from 'effect'
 import { AI_CATALOG_BY_ID } from '@/lib/shared/ai-catalog'
 import {
@@ -16,9 +17,9 @@ import { resolveProviderToolSet } from '../provider-tools'
 export type ToolRegistryResult = {
   readonly tools: ToolSet
   readonly activeTools: readonly string[]
-  readonly defaultProviderOptions?: Record<string, unknown>
+  readonly defaultProviderOptions?: SharedV3ProviderOptions
   readonly providerOptionsByReasoning: Partial<
-    Record<AiReasoningEffort, Record<string, unknown>>
+    Record<AiReasoningEffort, SharedV3ProviderOptions>
   >
 }
 
@@ -36,6 +37,34 @@ function emptyToolRegistryResult(): ToolRegistryResult {
     activeTools: [],
     providerOptionsByReasoning: {},
   }
+}
+
+/**
+ * The AI catalog stores provider options as generic JSON-shaped records. The
+ * runtime contract is stricter, so we centralize the cast here rather than
+ * leaking `unknown` maps through the chat service boundary.
+ */
+function toSharedProviderOptions(
+  providerOptions?: Record<string, unknown>,
+): SharedV3ProviderOptions | undefined {
+  return providerOptions as SharedV3ProviderOptions | undefined
+}
+
+function toProviderOptionsByReasoning(
+  providerOptionsByReasoning?: Partial<
+    Record<AiReasoningEffort, Record<string, unknown>>
+  >,
+): Partial<Record<AiReasoningEffort, SharedV3ProviderOptions>> {
+  if (!providerOptionsByReasoning) {
+    return {}
+  }
+
+  return Object.fromEntries(
+    Object.entries(providerOptionsByReasoning).map(([effort, providerOptions]) => [
+      effort,
+      toSharedProviderOptions(providerOptions),
+    ]),
+  ) as Partial<Record<AiReasoningEffort, SharedV3ProviderOptions>>
 }
 
 /**
@@ -104,8 +133,12 @@ export class ToolRegistryService extends ServiceMap.Service<
         return Effect.succeed({
           tools,
           activeTools,
-          defaultProviderOptions: model?.defaultProviderOptions,
-          providerOptionsByReasoning: model?.providerOptionsByReasoning ?? {},
+          defaultProviderOptions: toSharedProviderOptions(
+            model?.defaultProviderOptions,
+          ),
+          providerOptionsByReasoning: toProviderOptionsByReasoning(
+            model?.providerOptionsByReasoning,
+          ),
         })
       },
     ),

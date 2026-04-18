@@ -2,50 +2,68 @@ import { anthropic } from '@ai-sdk/anthropic'
 import type { ProviderToolIdByProvider } from '@/lib/shared/ai-catalog/provider-tools'
 import type { ProviderToolFactory, ProviderToolRegistry } from './types'
 
+function getAnthropicToolMethod<TOptions>(
+  methodName: string,
+): ((options: TOptions) => ReturnType<ProviderToolFactory>) | undefined {
+  const candidate = Reflect.get(anthropic.tools, methodName)
+  if (typeof candidate !== 'function') {
+    return undefined
+  }
+
+  return candidate as (options: TOptions) => ReturnType<ProviderToolFactory>
+}
+
 function getAnthropicToolFactory(
   toolId: ProviderToolIdByProvider['anthropic'],
 ): ProviderToolFactory | undefined {
-  const tools = anthropic.tools as unknown as Partial<
-    Record<string, (...args: any[]) => unknown>
-  >
-
   if (toolId.startsWith('web_search_')) {
     const version = toolId.slice('web_search_'.length)
-    const fn = tools[`webSearch_${version}`]
+    const fn = getAnthropicToolMethod<{ maxUses: number }>(
+      `webSearch_${version}`,
+    )
     if (!fn) return undefined
-    return () => fn({ maxUses: 3 }) as ReturnType<ProviderToolFactory>
+    return () => fn({ maxUses: 3 })
   }
 
   if (toolId.startsWith('web_fetch_')) {
     const version = toolId.slice('web_fetch_'.length)
-    const fn = tools[`webFetch_${version}`]
+    const fn = getAnthropicToolMethod<{ maxUses: number }>(
+      `webFetch_${version}`,
+    )
     if (!fn) return undefined
-    return () => fn({ maxUses: 3 }) as ReturnType<ProviderToolFactory>
+    return () => fn({ maxUses: 3 })
   }
 
   if (toolId.startsWith('text_editor_')) {
     const version = toolId.slice('text_editor_'.length)
-    const fn = tools[`textEditor_${version}`]
+    const fn = getAnthropicToolMethod<Record<string, never>>(
+      `textEditor_${version}`,
+    )
     if (!fn) return undefined
-    return () => fn({}) as ReturnType<ProviderToolFactory>
+    return () => fn({})
   }
 
   if (toolId.startsWith('code_execution_')) {
     const version = toolId.slice('code_execution_'.length)
-    const fn = tools[`codeExecution_${version}`]
+    const fn = getAnthropicToolMethod<Record<string, never>>(
+      `codeExecution_${version}`,
+    )
     if (!fn) return undefined
-    return () => fn({}) as ReturnType<ProviderToolFactory>
+    return () => fn({})
   }
 
   if (toolId.startsWith('computer_')) {
     const version = toolId.slice('computer_'.length)
-    const fn = tools[`computer_${version}`]
+    const fn = getAnthropicToolMethod<{
+      displayWidthPx: number
+      displayHeightPx: number
+    }>(`computer_${version}`)
     if (!fn) return undefined
     return () =>
       fn({
         displayWidthPx: 1280,
         displayHeightPx: 800,
-      }) as ReturnType<ProviderToolFactory>
+      })
   }
 
   return undefined

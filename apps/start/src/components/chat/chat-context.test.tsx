@@ -1,7 +1,5 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 import { act, fireEvent, render } from '@testing-library/react'
-// @ts-expect-error jsdom types are not installed in this workspace test setup.
-import { JSDOM } from 'jsdom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatProvider, useChat } from './chat-context'
 
@@ -297,16 +295,9 @@ function ContextWindowModeConsumer() {
 
 describe('ChatProvider', () => {
   const mockedThreadId = '00000000-0000-0000-0000-000000000001'
-  let dom: JSDOM
 
   beforeEach(() => {
-    dom = new JSDOM('<!doctype html><html><body></body></html>')
-    Object.assign(globalThis, {
-      window: dom.window,
-      document: dom.window.document,
-      HTMLElement: dom.window.HTMLElement,
-      CustomEvent: dom.window.CustomEvent,
-    })
+    document.body.innerHTML = ''
     sessions.clear()
     useAIChatMock.mockClear()
     navigateMock.mockClear()

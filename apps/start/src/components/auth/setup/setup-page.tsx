@@ -1,9 +1,9 @@
 'use client'
 
 import { AnimatePresence, motion } from 'motion/react'
-import { Button } from '@rift/ui/button'
-import { Input } from '@rift/ui/input'
-import { Label } from '@rift/ui/label'
+import { Button } from '@receipt/ui/button'
+import { Input } from '@receipt/ui/input'
+import { Label } from '@receipt/ui/label'
 import { LegalLinks } from '@/components/auth/sign-in/legal-links'
 import {
   cardVariants,

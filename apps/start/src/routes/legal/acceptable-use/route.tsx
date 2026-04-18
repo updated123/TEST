@@ -35,12 +35,11 @@ function AcceptableUsePolicyPage() {
                 </h2>
                 <p className="text-foreground-primary dark:text-foreground-primary text-sm leading-6">
                   This Acceptable Use Policy ("Policy") establishes the rules
-                  and guidelines for acceptable use of Rift AI services,
-                  including the website https://rift.mx and any associated
-                  products or services (collectively, the "Services"). By using
-                  the Services, you agree to comply with this Policy. If you do
-                  not agree to this Policy, you may not access or use the
-                  Services.
+                  and guidelines for acceptable use of Receipt services and any
+                  associated products or services (collectively, the
+                  "Services"). By using the Services, you agree to comply with
+                  this Policy. If you do not agree to this Policy, you may not
+                  access or use the Services.
                 </p>
               </section>
 
@@ -117,7 +116,7 @@ function AcceptableUsePolicyPage() {
                   4. Artificial Intelligence Use
                 </h2>
                 <p className="text-foreground-primary dark:text-foreground-primary text-sm leading-6 mb-4">
-                  By using Rift AI's AI Services, you agree to:
+                  By using Receipt's AI Services, you agree to:
                 </p>
                 <ul className="list-disc pl-6 space-y-2 text-foreground-primary dark:text-foreground-primary text-sm leading-6">
                   <li>
@@ -141,7 +140,7 @@ function AcceptableUsePolicyPage() {
                     AI-generated content;
                   </li>
                   <li>
-                    Understand that Rift AI does not guarantee the accuracy,
+                    Understand that Receipt does not guarantee the accuracy,
                     completeness, or usefulness of AI-generated content;
                   </li>
                   <li>WE DO NOT USE YOUR CONTENT TO TRAIN AI MODELS.</li>
@@ -187,10 +186,10 @@ function AcceptableUsePolicyPage() {
                   agree to:
                 </p>
                 <ul className="list-disc pl-6 space-y-2 text-foreground-primary dark:text-foreground-primary text-sm leading-6">
-                  <li>Not exceed the usage limits established by Rift AI;</li>
+                  <li>Not exceed the usage limits established by Receipt;</li>
                   <li>
                     Not use the Services in a manner that may negatively affect
-                    the performance of Rift AI's servers or network;
+                    the performance of Receipt's servers or network;
                   </li>
                   <li>
                     Not use automated tools to access the Services without our
@@ -208,7 +207,7 @@ function AcceptableUsePolicyPage() {
                   7. Violations
                 </h2>
                 <p className="text-foreground-primary dark:text-foreground-primary text-sm leading-6 mb-4">
-                  If Rift AI determines, at its sole discretion, that you have
+                  If Receipt determines, at its sole discretion, that you have
                   violated this Policy, we may:
                 </p>
                 <ul className="list-disc pl-6 space-y-2 text-foreground-primary dark:text-foreground-primary text-sm leading-6">
@@ -228,7 +227,7 @@ function AcceptableUsePolicyPage() {
                   8. Disclaimer
                 </h2>
                 <p className="text-foreground-primary dark:text-foreground-primary text-sm leading-6">
-                  Rift AI shall not be liable for any damage or harm arising
+                  Receipt shall not be liable for any damage or harm arising
                   from the user's violation of this Policy.
                 </p>
               </section>
@@ -259,13 +258,7 @@ function AcceptableUsePolicyPage() {
                   <p>Col. Ampliacion Granada,</p>
                   <p>Miguel Hidalgo, CDMX, MX. 11529</p>
                   <p className="mt-2">
-                    Email:{' '}
-                    <a
-                      href="mailto:legal@rift.mx"
-                      className="text-foreground-info hover:underline"
-                    >
-                      legal@rift.mx
-                    </a>
+                    Contact the legal channel configured by your operator.
                   </p>
                 </div>
               </section>

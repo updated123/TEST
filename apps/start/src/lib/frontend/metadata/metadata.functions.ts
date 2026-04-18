@@ -4,7 +4,7 @@ import { createServerFn } from '@tanstack/react-start'
  * Gets the application origin from BETTER_AUTH_URL environment variable.
  * Used to build absolute URLs for OpenGraph images and canonical links.
  *
- * @returns The base URL (e.g., "https://demo.rift.mx") or empty string if not configured
+ * @returns The base URL (for example, "https://example.com") or empty string if not configured
  */
 export const getAppOrigin = createServerFn({
   method: 'GET',

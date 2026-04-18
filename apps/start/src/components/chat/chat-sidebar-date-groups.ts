@@ -5,8 +5,6 @@ export type ChatSidebarDateGroupKey =
   | 'last_30_days'
   | 'older'
 
-const DAY_IN_MS = 24 * 60 * 60 * 1000
-
 /**
  * Normalizes a timestamp to the start of its local calendar day so bucket
  * boundaries follow the user's timezone instead of UTC midnight.
@@ -29,9 +27,30 @@ function startOfLocalDay(timestamp: number): number | null {
 }
 
 /**
+ * Converts a local calendar day into a stable integer bucket. Dividing the UTC
+ * midnight for a local date by one day avoids DST skew when comparing dates
+ * that straddle spring/fall clock changes.
+ */
+function localDayOrdinal(timestamp: number): number | null {
+  if (!Number.isFinite(timestamp) || timestamp <= 0) {
+    return null
+  }
+
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) {
+    return null
+  }
+
+  return Math.floor(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000,
+  )
+}
+
+/**
  * Classifies thread update times into the rolling sidebar buckets used by the
  * chat history list. "Today" and "Yesterday" use local calendar-day boundaries
- * while the older groups use rolling day windows.
+ * and the older groups should also follow local calendar-day boundaries so DST
+ * changes do not misclassify threads near the 30-day cutoff.
  */
 export function resolveChatSidebarDateGroup(
   timestamp: number,
@@ -44,9 +63,14 @@ export function resolveChatSidebarDateGroup(
     return 'older'
   }
 
-  const dayDifference = Math.floor(
-    (currentDayStart - targetDayStart) / DAY_IN_MS,
-  )
+  const currentDayOrdinal = localDayOrdinal(now)
+  const targetDayOrdinal = localDayOrdinal(timestamp)
+
+  if (currentDayOrdinal === null || targetDayOrdinal === null) {
+    return 'older'
+  }
+
+  const dayDifference = currentDayOrdinal - targetDayOrdinal
 
   if (dayDifference <= 0) {
     return 'today'

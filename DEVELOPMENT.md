@@ -1,6 +1,9 @@
 # Development Guide
 
-This guide covers how to set up and run the Rift development environment locally.
+This guide covers how to set up and run the Receipt development environment locally.
+
+Production and staging self-hosting use the Railway deployment flow documented in [README.md](./README.md#self-hosting) via `bun run deploy:all`.
+For local full-stack startup, use `bun run start:all` from the repo root.
 
 ## Prerequisites
 
@@ -20,7 +23,7 @@ docker compose -f docker-compose.postgres.yml up -d
 
 # 3. Copy environment template
 cp apps/start/.env.example apps/start/.env.local
-# Edit .env.local: BETTER_AUTH_SECRET, and ZERO_UPSTREAM_DB=postgresql://rift:rift@localhost:5432/rift
+# Edit .env.local: BETTER_AUTH_SECRET, and ZERO_UPSTREAM_DB=postgresql://receipt:receipt@localhost:5432/receipt
 
 # 4. Compile Paraglide (required before db:reset / Better Auth migrations)
 bun run --cwd apps/start i18n:compile
@@ -46,7 +49,7 @@ This installs all workspace dependencies across the monorepo.
 
 ### 2. Database Setup
 
-Rift uses PostgreSQL for persistence. The easiest way is via Docker:
+Receipt uses PostgreSQL for persistence. The easiest way is via Docker:
 
 ```bash
 docker compose -f docker-compose.postgres.yml up -d
@@ -54,9 +57,9 @@ docker compose -f docker-compose.postgres.yml up -d
 
 This starts PostgreSQL on port 5432 with:
 
-- Database: `rift`
-- Username: `rift`
-- Password: `rift`
+- Database: `receipt`
+- Username: `receipt`
+- Password: `receipt`
 
 Create your local environment file (if you have not already):
 
@@ -77,11 +80,11 @@ bun run web:db:reset
 
 ### 3. Environment Configuration
 
-See `apps/start/.env.example` for all variables. For local Docker Postgres, use `ZERO_UPSTREAM_DB=postgresql://rift:rift@localhost:5432/rift` as in `docker-compose.postgres.yml`.
+See `apps/start/.env.example` for all variables. For local Docker Postgres, use `ZERO_UPSTREAM_DB=postgresql://receipt:receipt@localhost:5432/receipt` as in `docker-compose.postgres.yml`.
 
 ### 4. Markdown Converter Worker Setup
 
-Rift uses a Cloudflare Worker to convert uploaded files (PDFs, Office docs, etc.) to markdown. This is required for file attachments.
+Receipt uses a Cloudflare Worker to convert uploaded files (PDFs, Office docs, etc.) to markdown. This is required for file attachments.
 
 ```bash
 bun setup:markdown-worker

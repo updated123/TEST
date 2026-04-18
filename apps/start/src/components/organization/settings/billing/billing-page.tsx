@@ -1,7 +1,7 @@
 'use client'
 
-import { Button } from '@rift/ui/button'
-import { Form } from '@rift/ui/form'
+import { Button } from '@receipt/ui/button'
+import { Form } from '@receipt/ui/form'
 import { ContentPage } from '@/components/layout'
 import { PricingCard } from '@/components/pricing/pricing-card'
 import { DashedBorderFrame } from '@/components/pricing/pricing-decorative'
@@ -150,7 +150,7 @@ export function BillingPage() {
         </div>
 
         <div className="relative mx-auto w-full max-w-[26rem]">
-          <DashedBorderFrame frameClassName="inset-4 sm:inset-6 lg:inset-8">
+          <DashedBorderFrame>
             <div className="relative p-4 sm:p-6 lg:p-8">
               <PricingCard
                 plan={enterprisePlan}

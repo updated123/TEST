@@ -36,13 +36,13 @@ function TermsOfServicePage() {
                 <p className="text-foreground-primary dark:text-foreground-primary text-sm leading-6">
                   These Terms of Service (&quot;Terms&quot;) constitute a
                   legally binding agreement between The Unreal Compound SA de CV
-                  (&quot;Company&quot;, &quot;Rift AI&quot;, &quot;we&quot;) and
-                  you (&quot;User&quot;, &quot;you&quot;) regarding your use of
-                  Rift AI services, including the website https://rift.mx and
-                  any associated products or services (collectively, the
-                  &quot;Services&quot;). By accessing or using the Services, you
-                  agree to be bound by these Terms. If you do not agree to any
-                  of these Terms, you may not access or use the Services.
+                  (&quot;Company&quot;, &quot;Receipt&quot;, &quot;we&quot;)
+                  and you (&quot;User&quot;, &quot;you&quot;) regarding your
+                  use of Receipt services and any associated products or
+                  services (collectively, the &quot;Services&quot;). By
+                  accessing or using the Services, you agree to be bound by
+                  these Terms. If you do not agree to any of these Terms, you
+                  may not access or use the Services.
                 </p>
               </section>
 
@@ -133,7 +133,7 @@ function TermsOfServicePage() {
                 </p>
                 <ul className="list-disc pl-6 space-y-2 text-foreground-primary dark:text-foreground-primary text-sm leading-6">
                   <li>
-                    Grant Rift AI a worldwide, royalty-free, transferable,
+                    Grant Receipt a worldwide, royalty-free, transferable,
                     sublicensable, and exclusive license to use, reproduce,
                     display, distribute, and modify such content for the purpose
                     of providing the Services;
@@ -144,7 +144,7 @@ function TermsOfServicePage() {
                     of third parties;
                   </li>
                   <li>
-                    Accept that Rift AI may use the User Content to improve the
+                    Accept that Receipt may use the User Content to improve the
                     Services, but NOT to train artificial intelligence models.
                   </li>
                 </ul>
@@ -158,7 +158,7 @@ function TermsOfServicePage() {
                   The Services and all content available through the Services,
                   including but not limited to text, graphics, logos, images,
                   audio, video, software, and other materials, are the property
-                  of Rift AI or its licensors and are protected by copyright,
+                  of Receipt or its licensors and are protected by copyright,
                   trademark, and other intellectual property laws.
                 </p>
                 <p className="text-foreground-primary dark:text-foreground-primary text-sm leading-6">
@@ -178,7 +178,7 @@ function TermsOfServicePage() {
                 </p>
                 <ul className="list-disc pl-6 space-y-2 text-foreground-primary dark:text-foreground-primary text-sm leading-6">
                   <li>
-                    Authorize Rift AI to charge the designated payment method
+                    Authorize Receipt to charge the designated payment method
                     for applicable fees;
                   </li>
                   <li>
@@ -221,10 +221,10 @@ function TermsOfServicePage() {
                   </li>
                   <li>
                     AI may generate content that does not reflect the views of
-                    Rift AI;
+                    Receipt;
                   </li>
                   <li>
-                    Rift AI does not guarantee the accuracy, completeness, or
+                    Receipt does not guarantee the accuracy, completeness, or
                     usefulness of any AI-generated content;
                   </li>
                   <li>
@@ -241,9 +241,9 @@ function TermsOfServicePage() {
                 </h2>
                 <p className="text-foreground-primary dark:text-foreground-primary text-sm leading-6">
                   THE SERVICES ARE PROVIDED &quot;AS IS&quot; AND &quot;AS
-                  AVAILABLE.&quot; RIFT AI DOES NOT REPRESENT OR WARRANT THAT
+                  AVAILABLE.&quot; RECEIPT AI DOES NOT REPRESENT OR WARRANT THAT
                   THE SERVICES WILL BE UNINTERRUPTED, SECURE, OR ERROR-FREE.
-                  RIFT AI DISCLAIMS ALL WARRANTIES, EXPRESS OR IMPLIED,
+                  RECEIPT AI DISCLAIMS ALL WARRANTIES, EXPRESS OR IMPLIED,
                   INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY,
                   FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.
                 </p>
@@ -254,7 +254,7 @@ function TermsOfServicePage() {
                   10. Limitation of Liability
                 </h2>
                 <p className="text-foreground-primary dark:text-foreground-primary text-sm leading-6">
-                  IN NO EVENT SHALL RIFT AI BE LIABLE FOR ANY INDIRECT,
+                  IN NO EVENT SHALL RECEIPT AI BE LIABLE FOR ANY INDIRECT,
                   INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES,
                   INCLUDING LOSS OF PROFITS, DATA, USE, GOODWILL, OR OTHER
                   INTANGIBLE LOSSES, RESULTING FROM (I) YOUR USE OR INABILITY TO
@@ -269,7 +269,7 @@ function TermsOfServicePage() {
                   11. Indemnification
                 </h2>
                 <p className="text-foreground-primary dark:text-foreground-primary text-sm leading-6">
-                  You agree to defend, indemnify, and hold harmless Rift AI, its
+                  You agree to defend, indemnify, and hold harmless Receipt, its
                   affiliates, directors, officers, employees, and agents from
                   any claim, action, demand, loss, damage, cost, or expense,
                   including reasonable legal fees, arising out of or related to
@@ -348,13 +348,7 @@ function TermsOfServicePage() {
                   <p>Col. Ampliacion Granada,</p>
                   <p>Miguel Hidalgo, CDMX, MX. 11529</p>
                   <p className="mt-2">
-                    Email:{' '}
-                    <a
-                      href="mailto:legal@rift.mx"
-                      className="text-foreground-info hover:underline"
-                    >
-                      legal@rift.mx
-                    </a>
+                    Contact the legal channel configured by your operator.
                   </p>
                 </div>
               </section>

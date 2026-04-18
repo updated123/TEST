@@ -2,8 +2,8 @@
 
 import { Link } from '@tanstack/react-router'
 import { Moon, Sun } from 'lucide-react'
-import { Button } from '@rift/ui/button'
-import { useTheme } from '@rift/ui/hooks/useTheme'
+import { Button } from '@receipt/ui/button'
+import { useTheme } from '@receipt/ui/hooks/useTheme'
 import { AppLogo } from './navbar-icons'
 import { NavbarAuthButtons } from './navbar-auth-buttons'
 import type { NavbarDict } from './navbar-auth-buttons'
@@ -32,7 +32,7 @@ export function Navbar({ dict }: NavbarProps) {
                 aria-label={dict?.goHome ?? 'Go to home'}
               >
                 <AppLogo className="h-8 w-auto" />
-                <span className="sr-only">RIFT</span>
+                <span className="sr-only">RECEIPT</span>
               </Link>
               <nav
                 className="hidden md:flex items-center gap-12 text-md font-medium text-foreground-secondary"

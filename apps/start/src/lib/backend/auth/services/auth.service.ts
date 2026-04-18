@@ -249,10 +249,10 @@ const selfHostedAuthGuard = createAuthMiddleware(async (ctx) => {
   }
 
   const setupToken =
-    ctx.headers?.get('x-rift-setup-token')?.trim() ??
+    ctx.headers?.get('x-receipt-setup-token')?.trim() ??
     readStringRecordValue(ctx.body, 'selfHostedSetupToken')
   const signupSecret =
-    ctx.headers?.get('x-rift-signup-secret')?.trim() ??
+    ctx.headers?.get('x-receipt-signup-secret')?.trim() ??
     readStringRecordValue(ctx.body, 'selfHostedSignupSecret')
   const settings = await getSelfHostedInstanceSettings()
 
@@ -411,7 +411,7 @@ async function ensureDefaultOrganizationForUser(input: {
  * exact same configuration that the app uses at runtime.
  */
 export const auth = betterAuth({
-  appName: 'Rift',
+  appName: 'Receipt',
   baseURL: authBaseURL,
   basePath: '/api/auth',
   secret: requireEnv('BETTER_AUTH_SECRET'),
@@ -628,7 +628,7 @@ export const auth = betterAuth({
       maximumSessions: 10,
     }),
     twoFactor({
-      issuer: 'Rift',
+      issuer: 'Receipt',
       totpOptions: {
         digits: 6,
         period: 30,

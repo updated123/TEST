@@ -1,5 +1,5 @@
 {
-  "name": "Rift",
+  "name": "receipt",
   "version": "1.2.0",
   "private": true,
   "type": "module",
@@ -10,8 +10,11 @@
   "packageManager": "bun@1.2.23",
   "scripts": {
     "dev": "turbo run dev zero-cache --filter=tanstack --ui tui",
-    "build": "turbo run build --filter=tanstack",
+    "build": "turbo run build --filter=tanstack && bun run receipt:build && bun ./scripts/sync-receipt-compat-assets.mjs",
     "start": "bun run --filter tanstack start",
+    "start:all": "bash ./scripts/start-all.sh",
+    "validate:stack": "bash ./scripts/validate-stack.sh",
+    "deploy:all": "bash ./scripts/deploy-all.sh",
     "lint": "turbo run lint",
     "check": "bun run lint && bun run build",
     "clean": "turbo run clean",
@@ -22,9 +25,11 @@
     "receipt:cli": "./.receipt/bin/receipt",
     "receipt:factory": "./.receipt/bin/receipt factory",
     "receipt:build": "bun run --cwd packages/receipt-app build",
-    "receipt:dev": "bun run --cwd packages/receipt-app dev",
-    "receipt:start": "bun run --cwd packages/receipt-app start",
-    "receipt:doctor": "./.receipt/bin/receipt doctor --json"
+    "receipt:dev": "RECEIPT_REPO_KEY=${RECEIPT_REPO_KEY:-receiptfactory} bun run --cwd packages/receipt-app dev",
+    "receipt:start": "RECEIPT_REPO_KEY=${RECEIPT_REPO_KEY:-receiptfactory} bun run --cwd packages/receipt-app start",
+    "receipt:doctor": "./.receipt/bin/receipt doctor --json",
+    "receipt:test:smoke": "bash ./scripts/run-receipt-smoke.sh",
+    "receipt:test:perf": "bun test ./tests/perf"
   },
   "devDependencies": {
     "@effect/language-service": "^0.75.1",

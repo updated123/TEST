@@ -18,7 +18,7 @@ export default defineConfig({
     "react",
     "react-dom",
     "react/jsx-runtime",
-    "@rift/utils",
+    "@receipt/utils",
     "@base-ui/react",
     "@tanstack/react-table",
     "class-variance-authority",

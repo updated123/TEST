@@ -13,7 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { cn } from "@rift/utils";
+import { cn } from "@receipt/utils";
 import {
   defaultPieColors,
   type PieArcData,

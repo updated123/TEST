@@ -2,23 +2,23 @@
 
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
-import { copyToClipboard } from '@rift/utils'
+import { copyToClipboard } from '@receipt/utils'
 import {
   getDefaultAuthDisplayName,
   normalizeEmailAddress,
 } from '@/components/auth/auth-shared'
 import { ContentPage } from '@/components/layout'
-import { DataTable } from '@rift/ui/data-table'
-import type { DataTableColumnDef } from '@rift/ui/data-table'
-import { Form } from '@rift/ui/form'
-import { FormDialog } from '@rift/ui/dialog'
-import { Avatar, AvatarFallback, AvatarImage } from '@rift/ui/avatar'
-import { Badge } from '@rift/ui/badge'
-import { Button } from '@rift/ui/button'
-import { Input } from '@rift/ui/input'
-import { Label } from '@rift/ui/label'
-import { Switch } from '@rift/ui/switch'
-import { Textarea } from '@rift/ui/textarea'
+import { DataTable } from '@receipt/ui/data-table'
+import type { DataTableColumnDef } from '@receipt/ui/data-table'
+import { Form } from '@receipt/ui/form'
+import { FormDialog } from '@receipt/ui/dialog'
+import { Avatar, AvatarFallback, AvatarImage } from '@receipt/ui/avatar'
+import { Badge } from '@receipt/ui/badge'
+import { Button } from '@receipt/ui/button'
+import { Input } from '@receipt/ui/input'
+import { Label } from '@receipt/ui/label'
+import { Switch } from '@receipt/ui/switch'
+import { Textarea } from '@receipt/ui/textarea'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,14 +29,14 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
-} from '@rift/ui/dropdown-menu'
+} from '@receipt/ui/dropdown-menu'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@rift/ui/select'
+} from '@receipt/ui/select'
 import { MoreVertical, UserPlus } from 'lucide-react'
 import {
   WORKSPACE_FEATURE_IDS,

@@ -13,15 +13,15 @@ import type {
   ThemedToken,
 } from 'shiki'
 
-import { Button } from '@rift/ui/button'
+import { Button } from '@receipt/ui/button'
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@rift/ui/select'
-import { cn } from '@rift/utils'
+} from '@receipt/ui/select'
+import { cn } from '@receipt/utils'
 import CheckIcon from 'lucide-react/dist/esm/icons/check'
 import CopyIcon from 'lucide-react/dist/esm/icons/copy'
 import DownloadIcon from 'lucide-react/dist/esm/icons/download'

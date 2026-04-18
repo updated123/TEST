@@ -1,4 +1,4 @@
-import { cn } from "@rift/utils"
+import { cn } from "@receipt/utils"
 
 function Kbd({ className, ...props }: React.ComponentProps<"kbd">) {
   return (
