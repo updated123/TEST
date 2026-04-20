@@ -8,10 +8,18 @@ import { getProjectionOffset, getReceiptDb, latestGlobalSeq, listChangedStreams,
 import { jsonParse, jsonParseOptional, jsonStringify } from "./json";
 import * as schema from "./schema";
 import {
+  appChatSessionStreamFromStream,
+  isAppChatSessionStream,
+  parseAppChatSessionStream,
+  projectAppChatContextFromReceipts,
+  type AppChatContextProjection,
+} from "../agents/app/chat-context";
+import {
   chatSessionStreamFromStream,
   isFactoryChatSessionStream,
   parseFactoryChatSessionStream,
   projectFactoryChatContextFromReceipts,
+  type FactoryChatContextSourceRef,
   type FactoryChatContextProjection,
 } from "../agents/factory/chat-context";
 import type { MemoryCmd, MemoryEvent, MemoryState } from "../adapters/memory-tools";
@@ -50,35 +58,51 @@ const stableSessionMessageId = (input: {
     .digest("hex")
     .slice(0, 20)}`;
 
+type SessionMessageProjectionInput = {
+  readonly chatId: string;
+  readonly profileId: string;
+  readonly conversation: ReadonlyArray<{
+    readonly role: "user" | "assistant";
+    readonly text: string;
+    readonly runId: string;
+    readonly ts: number;
+    readonly refs: ReadonlyArray<FactoryChatContextSourceRef>;
+  }>;
+  readonly source: {
+    readonly sessionStream: string;
+  };
+};
+
 const syncSessionMessageProjection = (
   dataDir: string,
-  projection: FactoryChatContextProjection,
+  input: {
+    readonly projection: SessionMessageProjectionInput;
+    readonly repoKey: string;
+  },
 ): void => {
-  const parsed = parseFactoryChatSessionStream(projection.source.sessionStream);
-  if (!parsed) return;
   const db = getReceiptDb(dataDir);
   db.write(() => {
     db.orm.delete(schema.sessionMessages)
-      .where(eq(schema.sessionMessages.sessionStream, projection.source.sessionStream))
+      .where(eq(schema.sessionMessages.sessionStream, input.projection.source.sessionStream))
       .run();
-    if (projection.conversation.length === 0) return;
+    if (input.projection.conversation.length === 0) return;
     db.orm.insert(schema.sessionMessages)
-      .values(projection.conversation.map((message) => {
+      .values(input.projection.conversation.map((message) => {
         const orderKey = message.refs.reduce(
           (min, ref) => Math.min(min, ref.globalSeq ?? ref.ts),
           Number.POSITIVE_INFINITY,
         );
         return {
           messageId: stableSessionMessageId({
-            sessionStream: projection.source.sessionStream,
+            sessionStream: input.projection.source.sessionStream,
             runId: message.runId,
             role: message.role,
             text: message.text,
           }),
-          sessionStream: projection.source.sessionStream,
-          chatId: projection.chatId,
-          profileId: projection.profileId,
-          repoKey: parsed.repoKey,
+          sessionStream: input.projection.source.sessionStream,
+          chatId: input.projection.chatId,
+          profileId: input.projection.profileId,
+          repoKey: input.repoKey,
           runId: message.runId,
           role: message.role,
           text: message.text,
@@ -100,7 +124,11 @@ const scopeFromMemoryStream = (stream: string): string | undefined =>
   stream.startsWith("memory/") ? stream.slice("memory/".length) : undefined;
 
 const sessionStreamFromChangedStream = (stream: string): string | undefined =>
-  isFactoryChatSessionStream(stream) ? stream : chatSessionStreamFromStream(stream);
+  isAppChatSessionStream(stream)
+    ? stream
+    : isFactoryChatSessionStream(stream)
+      ? stream
+      : appChatSessionStreamFromStream(stream) ?? chatSessionStreamFromStream(stream);
 
 const prefixUpperBound = (prefix: string): string => `${prefix}\uffff`;
 
@@ -646,8 +674,8 @@ export const listObjectiveProjectionRows = (
 export const syncChatContextProjectionStream = async (
   dataDir: string,
   sessionStream: string,
-): Promise<FactoryChatContextProjection | undefined> => {
-  if (!isFactoryChatSessionStream(sessionStream)) return undefined;
+): Promise<FactoryChatContextProjection | AppChatContextProjection | undefined> => {
+  if (!isFactoryChatSessionStream(sessionStream) && !isAppChatSessionStream(sessionStream)) return undefined;
   const db = getReceiptDb(dataDir);
   const runStreamPrefix = `${sessionStream}/runs/`;
   const rows = db.read(() => db.orm.select({
@@ -680,19 +708,26 @@ export const syncChatContextProjectionStream = async (
     });
     return undefined;
   }
-  const projection = projectFactoryChatContextFromReceipts({
-    sessionStream,
-    receipts: rows.map((row) => ({
-      stream: row.stream,
-      ts: Number(row.ts),
-      hash: row.hash,
-      id: row.receiptId,
-      eventType: row.eventType,
-      globalSeq: Number(row.globalSeq),
-      body: jsonParse(row.bodyJson, {} as never),
-    })),
-    updatedAt: Date.now(),
-  });
+  const receiptRows = rows.map((row) => ({
+    stream: row.stream,
+    ts: Number(row.ts),
+    hash: row.hash,
+    id: row.receiptId,
+    eventType: row.eventType,
+    globalSeq: Number(row.globalSeq),
+    body: jsonParse(row.bodyJson, {} as never),
+  }));
+  const projection = isAppChatSessionStream(sessionStream)
+    ? projectAppChatContextFromReceipts({
+        sessionStream,
+        receipts: receiptRows,
+        updatedAt: Date.now(),
+      })
+    : projectFactoryChatContextFromReceipts({
+        sessionStream,
+        receipts: receiptRows,
+        updatedAt: Date.now(),
+      });
   if (!projection) {
     db.write(() => {
       db.orm.delete(schema.chatContextProjection)
@@ -704,6 +739,12 @@ export const syncChatContextProjectionStream = async (
     });
     return undefined;
   }
+  const boundObjectiveId = "bindings" in projection
+    ? projection.bindings.objectiveId ?? null
+    : null;
+  const latestRunId = "bindings" in projection
+    ? projection.bindings.latestRunId ?? null
+    : null;
   db.write(() => {
     db.orm.insert(schema.chatContextProjection)
       .values({
@@ -711,8 +752,8 @@ export const syncChatContextProjectionStream = async (
         chatId: projection.chatId,
         profileId: projection.profileId,
         updatedAt: projection.updatedAt,
-        boundObjectiveId: projection.bindings.objectiveId ?? null,
-        latestRunId: projection.bindings.latestRunId ?? null,
+        boundObjectiveId,
+        latestRunId,
         lastGlobalSeq: projection.source.lastGlobalSeq,
         contextJson: jsonStringify(projection),
       })
@@ -722,15 +763,23 @@ export const syncChatContextProjectionStream = async (
           chatId: projection.chatId,
           profileId: projection.profileId,
           updatedAt: projection.updatedAt,
-          boundObjectiveId: projection.bindings.objectiveId ?? null,
-          latestRunId: projection.bindings.latestRunId ?? null,
+          boundObjectiveId,
+          latestRunId,
           lastGlobalSeq: projection.source.lastGlobalSeq,
           contextJson: jsonStringify(projection),
         },
       })
       .run();
   });
-  syncSessionMessageProjection(dataDir, projection);
+  const repoKey = isAppChatSessionStream(sessionStream)
+    ? parseAppChatSessionStream(sessionStream)?.repoKey
+    : parseFactoryChatSessionStream(sessionStream)?.repoKey;
+  if (repoKey) {
+    syncSessionMessageProjection(dataDir, {
+      projection,
+      repoKey,
+    });
+  }
   return projection;
 };
 
@@ -739,7 +788,10 @@ export const syncChangedChatContextProjections = async (
 ): Promise<ReadonlyArray<string>> => {
   const db = getReceiptDb(dataDir);
   const lastOffset = getProjectionOffset(db, CHAT_CONTEXT_PROJECTOR);
-  const changed = listChangedStreams(db, { afterGlobalSeq: lastOffset, streamPrefix: "agents/factory/" });
+  const changed = [
+    ...listChangedStreams(db, { afterGlobalSeq: lastOffset, streamPrefix: "agents/factory/" }),
+    ...listChangedStreams(db, { afterGlobalSeq: lastOffset, streamPrefix: "apps/start/" }),
+  ];
   const sessionMessageCount = Number(
     db.read(() => db.orm.select({ value: sql<number>`count(*)` })
       .from(schema.sessionMessages)
@@ -747,7 +799,10 @@ export const syncChangedChatContextProjections = async (
   );
   const bootstrapStreams = changed.length === 0 && lastOffset === 0
     || changed.length === 0 && sessionMessageCount === 0
-    ? listStreamsByPrefix(db, "agents/factory/").filter((stream) => isFactoryChatSessionStream(stream))
+    ? [
+        ...listStreamsByPrefix(db, "agents/factory/").filter((stream) => isFactoryChatSessionStream(stream)),
+        ...listStreamsByPrefix(db, "apps/start/").filter((stream) => isAppChatSessionStream(stream)),
+      ]
     : [];
   const streams = changed.length > 0
     ? [...new Set(

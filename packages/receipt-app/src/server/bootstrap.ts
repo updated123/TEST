@@ -98,6 +98,7 @@ import {
   recoverPersistedJsonResult,
 } from "../lib/durable-execution";
 import { factoryChatCodexArtifactPaths } from "../services/factory-codex-artifacts";
+import { syncAppChatContextMirrorToPostgres } from "./postgres-chat-context-mirror";
 
 // ============================================================================
 // Config
@@ -157,6 +158,34 @@ const memoryTools = createMemoryTools({
 
 let queueImpl: JobBackend | undefined;
 let factoryServiceRef: FactoryService | undefined;
+let appChatMirrorSyncPromise: Promise<void> | undefined;
+let appChatMirrorSyncRequested = false;
+
+/**
+ * The Start app shell reads Receipt state through Zero/Postgres. Canonical
+ * app-chat projections still originate in Receipt's SQLite store, so we mirror
+ * only the changed app-chat sessions into Postgres whenever the receipt log
+ * advances. The loop is coalesced to avoid overlapping writes during bursts.
+ */
+const scheduleAppChatMirrorSync = (): void => {
+  if (appChatMirrorSyncPromise) {
+    appChatMirrorSyncRequested = true;
+    return;
+  }
+
+  appChatMirrorSyncPromise = (async () => {
+    do {
+      appChatMirrorSyncRequested = false;
+      try {
+        await syncAppChatContextMirrorToPostgres(DATA_DIR);
+      } catch (error) {
+        console.warn("Receipt app-chat Postgres mirror failed:", error);
+      }
+    } while (appChatMirrorSyncRequested);
+  })().finally(() => {
+    appChatMirrorSyncPromise = undefined;
+  });
+};
 
 const isTerminalObjectiveStatus = (status: unknown): boolean =>
   status === "completed" ||
@@ -1854,6 +1883,7 @@ if (
 
 let receiptWatcher: ReturnType<typeof setInterval> | undefined;
 if (shouldServeHttp) {
+  scheduleAppChatMirrorSync();
   const db = getReceiptDb(DATA_DIR);
   let lastSeq = pollLatestChangeSeq(db);
   receiptWatcher = setInterval(() => {
@@ -1861,6 +1891,7 @@ if (shouldServeHttp) {
       const changes = listChangesAfter(db, lastSeq);
       if (changes.length === 0) return;
       lastSeq = changes[changes.length - 1]!.seq;
+      scheduleAppChatMirrorSync();
       for (const change of changes) {
         sse.publish("receipt");
         if (change.stream.startsWith("jobs/")) {

@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -32,6 +35,10 @@ describe('zero-migrate repo key substitution', () => {
   })
 
   it('falls back to the repo default when no explicit repo key is configured', () => {
-    expect(resolveReceiptRepoKey()).toBe('receiptfactory')
+    const repoRoot = resolve(
+      fileURLToPath(new URL('../../../..', import.meta.url)),
+    ).replaceAll('\\', '/')
+    const expected = createHash('sha256').update(repoRoot).digest('hex').slice(0, 12)
+    expect(resolveReceiptRepoKey()).toBe(expected)
   })
 })

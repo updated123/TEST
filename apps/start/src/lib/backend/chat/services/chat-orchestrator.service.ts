@@ -1,5 +1,4 @@
-import type { TextStreamPart, ToolSet, UIMessage } from 'ai'
-import type { SharedV3ProviderOptions } from '@ai-sdk/provider'
+import type { LanguageModelUsage, UIMessage } from 'ai'
 import type { ReadonlyJSONValue } from '@rocicorp/zero'
 import { Duration, Effect, Layer, ServiceMap } from 'effect'
 import type { ChatDomainError } from '../domain/errors'
@@ -35,7 +34,7 @@ import { buildChatApiErrorEnvelope } from '../http/error-response'
 import { canUseReasoningControls } from '@/utils/app-feature-flags'
 import type { OrgAiPolicy } from '@/lib/shared/model-policy/types'
 import { isChatModeId, resolveEffectiveChatMode } from '@/lib/shared/chat-modes'
-import type {ResolvedChatAccessPolicy} from '@/lib/backend/access-control';
+import type { ResolvedChatAccessPolicy } from '@/lib/backend/access-control'
 import {
   runDetachedObserved,
   runDetachedUnsafe,
@@ -48,17 +47,15 @@ import {
 } from '@/lib/backend/billing/services/workspace-usage-settlement.service'
 import { WorkspaceUsageQuotaExceededError } from '@/lib/backend/billing/domain/errors'
 import { MessageStoreService } from './message-store.service'
-import { ModelGatewayService } from './model-gateway.service'
+import { ReceiptChatService } from './receipt-chat.service'
 import { ModelPolicyService } from './model-policy.service'
 import { FreeChatAllowanceService } from './free-chat-allowance.service'
 import { RateLimitService } from './rate-limit.service'
 import { StreamResumeService } from './stream-resume.service'
 import { ThreadService } from './thread.service'
 import { ToolPolicyService } from './tool-policy.service'
-import { ToolRegistryService } from './tool-registry.service'
 import type { AssistantDeltaBuffer } from './chat-orchestrator/assistant-buffer'
 import {
-  applyAssistantChunkDelta,
   hydrateAssistantBufferFromResponse,
 } from './chat-orchestrator/assistant-buffer'
 import {
@@ -70,6 +67,7 @@ import { buildPersistedGenerationAnalytics } from '../domain/generation-metrics'
 import { nanoUsdToUsd } from '@/lib/backend/billing/services/workspace-usage/shared'
 import { writeFreeOrgUserUsageSummaryRecord } from '@/lib/backend/billing/services/workspace-usage/usage-summary-store'
 import { estimatePromptTokens } from '@/lib/shared/chat-contracts'
+import { textFromMessage } from '@/lib/shared/chat-contracts/prompt-usage'
 import { toUserMessage } from './message-store/helpers'
 import { ChatErrorCode } from '@/lib/shared/chat-contracts/error-codes'
 import { ChatErrorI18nKey } from '@/lib/shared/chat-contracts/error-i18n'
@@ -86,29 +84,30 @@ function getResolvedCatalogModel(modelId: string) {
   return catalogModel
 }
 
-function withGatewayComplianceProviderOptions(input: {
-  readonly providerOptions?: SharedV3ProviderOptions
-  readonly orgPolicy?: OrgAiPolicy
-  readonly hasProviderKeyOverride?: boolean
-}): SharedV3ProviderOptions | undefined {
-  const gatewayOptions =
-    input.providerOptions?.gateway &&
-    typeof input.providerOptions.gateway === 'object' &&
-    !Array.isArray(input.providerOptions.gateway)
-      ? input.providerOptions.gateway
-      : undefined
-
-  const requireZdr = Boolean(input.orgPolicy?.complianceFlags.require_zdr)
-  const applyZdr = requireZdr && !input.hasProviderKeyOverride
-
-  return {
-    ...(input.providerOptions ?? {}),
-    gateway: {
-      ...(gatewayOptions ?? {}),
-      caching: 'auto',
-      ...(applyZdr ? { zeroDataRetention: true } : {}),
-    },
+/**
+ * Receipt records the prompt that caused a run so app chat turns can be
+ * reconstructed even when the HTTP stream is long gone. Regeneration reuses the
+ * latest persisted user turn because there is no fresh composer payload.
+ */
+function resolveReceiptUserText(input: {
+  readonly trigger: 'submit-message' | 'regenerate-message' | 'edit-message'
+  readonly message?: IncomingUserMessage
+  readonly editedText?: string
+  readonly messages: readonly UIMessage[]
+}): string | undefined {
+  if (input.trigger === 'submit-message') {
+    return input.message ? getUserMessageText(input.message) : undefined
   }
+
+  if (input.trigger === 'edit-message') {
+    return input.editedText?.trim() || undefined
+  }
+
+  const lastUserMessage = [...input.messages]
+    .reverse()
+    .find((message) => message.role === 'user')
+  const text = lastUserMessage ? textFromMessage(lastUserMessage).trim() : ''
+  return text.length > 0 ? text : undefined
 }
 
 /**
@@ -160,11 +159,10 @@ export class ChatOrchestratorService extends ServiceMap.Service<
       const messageStore = yield* MessageStoreService
       const rateLimit = yield* RateLimitService
       const freeChatAllowance = yield* FreeChatAllowanceService
-      const modelGateway = yield* ModelGatewayService
+      const receiptChat = yield* ReceiptChatService
       const modelPolicy = yield* ModelPolicyService
       const streamResume = yield* StreamResumeService
       const toolPolicy = yield* ToolPolicyService
-      const tools = yield* ToolRegistryService
       const usageQuota = yield* WorkspaceUsageQuotaService
       const usageSettlement = yield* WorkspaceUsageSettlementService
 
@@ -461,10 +459,6 @@ export class ChatOrchestratorService extends ServiceMap.Service<
             model: resolvedCatalogModel,
             mode: effectiveContextWindowMode,
           })
-          const toolRegistry = yield* tools.resolveForModel({
-            modelId: modelResolution.modelId,
-            resolvedToolKeys: resolvedToolPolicy.activeToolKeys,
-          })
           if (wideEvent) {
             setWideEventContext(wideEvent, {
               policy: {
@@ -669,6 +663,12 @@ export class ChatOrchestratorService extends ServiceMap.Service<
                   }),
             ),
           )
+          const receiptUserText = resolveReceiptUserText({
+            trigger: requestTrigger,
+            message: command.message,
+            editedText: command.editedText,
+            messages,
+          })
           if (wideEvent) {
             setWideEventContext(wideEvent, {
               usage: {
@@ -693,6 +693,12 @@ export class ChatOrchestratorService extends ServiceMap.Service<
           let transportErrorHandled = false
           const defaultStreamFailureMessage =
             'The assistant response failed while streaming. Please retry.'
+          let streamMetrics:
+            | {
+                readonly totalUsage: Promise<LanguageModelUsage | undefined>
+                readonly providerMetadata: Promise<unknown>
+              }
+            | undefined
 
           const cleanupActiveStream = () => {
             if (streamCleanedUp) return
@@ -860,36 +866,158 @@ export class ChatOrchestratorService extends ServiceMap.Service<
             ).catch(() => undefined)
           }
 
-          const result = yield* modelGateway.streamResponse({
+          const result = yield* receiptChat.streamResponse({
             messages,
+            originalMessages: messages,
             model: modelResolution.modelId,
+            modelSource: modelResolution.source,
             providerApiKeyOverride: modelResolution.providerApiKeyOverride,
             systemPrompt: effectiveMode?.definition.systemPrompt,
             requestId,
-            tools: toolRegistry.tools,
-            activeTools: toolRegistry.activeTools,
-            providerOptions: withGatewayComplianceProviderOptions({
-              providerOptions: modelResolution.reasoningEffort
-                ? toolRegistry.providerOptionsByReasoning[
-                    modelResolution.reasoningEffort
-                  ]
-                : toolRegistry.defaultProviderOptions,
-              orgPolicy,
-              hasProviderKeyOverride: Boolean(
-                modelResolution.providerApiKeyOverride,
-              ),
-            }),
-            reasoningEffort: modelResolution.reasoningEffort,
-            abortSignal: streamAbortController.signal,
-            onChunk: (chunk: unknown) => {
-              // Persisted assistant content is reconstructed from deltas as they arrive.
-              applyAssistantChunkDelta(assistantBuffer, chunk)
-            },
-          })
-
-          return result.toUIMessageStreamResponse({
-            originalMessages: messages,
+            threadId,
+            userId,
+            organizationId,
+            route,
+            trigger: requestTrigger,
+            userText: receiptUserText,
+            startedAt,
             generateMessageId: () => assistantMessageId,
+            onFinish: async ({
+              isAborted,
+              responseMessage,
+            }: {
+              isAborted: boolean
+              responseMessage: UIMessage
+            }) => {
+              // If chunk-level callbacks missed content, hydrate from final payload.
+              hydrateAssistantBufferFromResponse(
+                assistantBuffer,
+                responseMessage,
+              )
+
+              const ok = assistantBuffer.text.length > 0
+              const persistedGeneration = await Promise.all([
+                streamMetrics?.totalUsage ?? Promise.resolve(undefined),
+                streamMetrics?.providerMetadata ?? Promise.resolve(undefined),
+              ])
+                .then(([totalUsage, providerMetadata]) =>
+                  buildPersistedGenerationAnalytics({
+                    usage: totalUsage,
+                    providerMetadata,
+                    usedByok: Boolean(modelResolution.providerApiKeyOverride),
+                    generationMetadata: {
+                      activeToolKeys: resolvedToolPolicy.activeToolKeys,
+                      deniedToolKeysByReason: resolvedToolPolicy.toolEntries
+                        .filter((entry) => entry.reasons.length > 0)
+                        .map((entry) => ({
+                          key: entry.key,
+                          reasons: [...entry.reasons],
+                        })),
+                      orgProviderNativeToolsEnabled:
+                        orgPolicy?.toolPolicy.providerNativeToolsEnabled ?? true,
+                      threadDisabledToolKeys: sanitizedDisabledToolKeys,
+                    },
+                  }),
+                )
+                .catch(() => undefined)
+
+              if (wideEvent) {
+                setWideEventContext(wideEvent, {
+                  usage: {
+                    totalTokens: persistedGeneration?.totalTokens,
+                    outputTokens: persistedGeneration?.outputTokens,
+                    actualCostUsd:
+                      persistedGeneration?.aiCost
+                      ?? persistedGeneration?.publicCost,
+                    usedByok: persistedGeneration?.usedByok,
+                  },
+                  stream: { aborted: isAborted, activePhase: 'finished' },
+                })
+                if (ok && !isAborted) {
+                  finalizeWideEventSuccess(wideEvent, { status: 200 })
+                } else if (!wideEvent.outcome) {
+                  const classification = classifyUnknownChatError()
+                  finalizeWideEventFailure(wideEvent, {
+                    status: 502,
+                    level: classification.severity,
+                    captureMode: classification.captureMode,
+                    retryable: true,
+                    errorTag: 'StreamFailed',
+                    errorCode: classification.code,
+                    message: isAborted
+                      ? 'Stream aborted before completion'
+                      : 'No assistant content generated',
+                    i18nKey: classification.i18nKey,
+                  })
+                }
+                await Effect.runPromise(drainWideEvent(wideEvent)).catch(() => undefined)
+              }
+
+              await finalizeAssistant({
+                ok,
+                providerMetadata: persistedGeneration?.providerMetadata,
+                generationAnalytics: persistedGeneration,
+                errorMessage: isAborted
+                  ? GENERIC_ASSISTANT_FAILURE_MESSAGE
+                  : ok
+                    ? undefined
+                    : GENERIC_ASSISTANT_FAILURE_MESSAGE,
+                errorCode: ok ? undefined : ChatErrorCode.Unknown,
+                errorI18nKey: ok ? undefined : ChatErrorI18nKey.Unknown,
+              })
+              cleanupActiveStream()
+            },
+            onError: (error: unknown) => {
+              // The AI SDK can invoke stream error hooks more than once for the same
+              // transport failure. We only persist/log once per request.
+              if (transportErrorHandled) {
+                return defaultStreamFailureMessage
+              }
+              transportErrorHandled = true
+
+              const readableMessage = toReadableErrorMessage(
+                error,
+                defaultStreamFailureMessage,
+              )
+              const classification = classifyUnknownChatError()
+              if (wideEvent) {
+                finalizeWideEventFailure(wideEvent, {
+                  status: classification.status,
+                  level: classification.severity,
+                  captureMode: classification.captureMode,
+                  retryable: true,
+                  errorTag: getErrorTag(error),
+                  message: readableMessage,
+                  errorCode: chatErrorCodeFromTag(getErrorTag(error)),
+                  i18nKey: classification.i18nKey,
+                  cause:
+                    error instanceof Error
+                      ? error.message
+                      : undefined,
+                })
+                void Effect.runPromise(drainWideEvent(wideEvent)).catch(() => undefined)
+              }
+              void finalizeAssistant({
+                ok: false,
+                errorMessage: GENERIC_ASSISTANT_FAILURE_MESSAGE,
+                errorCode: ChatErrorCode.Unknown,
+                errorI18nKey: ChatErrorI18nKey.Unknown,
+              })
+              cleanupActiveStream()
+
+              return JSON.stringify(
+                buildChatApiErrorEnvelope({
+                  requestId,
+                  code: classification.code,
+                  i18nKey: classification.i18nKey,
+                  i18nParams: classification.i18nParams,
+                  retryable: classification.retryable,
+                  tag: getErrorTag(error),
+                  detailsMessage: readableMessage,
+                  threadId,
+                }),
+              )
+            },
             headers: {
               'Content-Encoding': 'none',
               'Cache-Control': 'no-cache, no-transform',
@@ -963,170 +1091,13 @@ export class ChatOrchestratorService extends ServiceMap.Service<
                   }),
               })
             },
-            onError: (error: unknown) => {
-              // The AI SDK can invoke stream error hooks more than once for the same
-              // transport failure. We only persist/log once per request.
-              if (transportErrorHandled) {
-                return defaultStreamFailureMessage
-              }
-              transportErrorHandled = true
-
-              const readableMessage = toReadableErrorMessage(
-                error,
-                defaultStreamFailureMessage,
-              )
-              const classification = classifyUnknownChatError()
-              if (wideEvent) {
-                finalizeWideEventFailure(wideEvent, {
-                  status: classification.status,
-                  level: classification.severity,
-                  captureMode: classification.captureMode,
-                  retryable: true,
-                  errorTag: getErrorTag(error),
-                  message: readableMessage,
-                  errorCode: chatErrorCodeFromTag(getErrorTag(error)),
-                  i18nKey: classification.i18nKey,
-                  cause:
-                    error instanceof Error
-                      ? error.message
-                      : undefined,
-                })
-                void Effect.runPromise(drainWideEvent(wideEvent)).catch(() => undefined)
-              }
-              void finalizeAssistant({
-                ok: false,
-                errorMessage: GENERIC_ASSISTANT_FAILURE_MESSAGE,
-                errorCode: ChatErrorCode.Unknown,
-                errorI18nKey: ChatErrorI18nKey.Unknown,
-              })
-              cleanupActiveStream()
-
-              return JSON.stringify(
-                buildChatApiErrorEnvelope({
-                  requestId,
-                  code: classification.code,
-                  i18nKey: classification.i18nKey,
-                  i18nParams: classification.i18nParams,
-                  retryable: classification.retryable,
-                  tag: getErrorTag(error),
-                  detailsMessage: readableMessage,
-                  threadId,
-                }),
-              )
-            },
-            messageMetadata: ({
-              part,
-            }: {
-              readonly part: TextStreamPart<ToolSet>
-            }) => {
-              // Metadata is attached only for lifecycle events consumed by the client.
-              if (part.type === 'start') {
-                return {
-                  threadId,
-                  requestId,
-                  model: modelResolution.modelId,
-                  modelSource: modelResolution.source,
-                  startedAt,
-                }
-              }
-              if (part.type === 'finish') {
-                return {
-                  threadId,
-                  requestId,
-                  model: modelResolution.modelId,
-                  modelSource: modelResolution.source,
-                  completedAt: Date.now(),
-                  totalTokens: part.totalUsage.totalTokens,
-                }
-              }
-              return undefined
-            },
-            onFinish: async ({
-              isAborted,
-              responseMessage,
-            }: {
-              isAborted: boolean
-              responseMessage: UIMessage
-            }) => {
-              // If chunk-level callbacks missed content, hydrate from final payload.
-              hydrateAssistantBufferFromResponse(
-                assistantBuffer,
-                responseMessage,
-              )
-
-              const ok = assistantBuffer.text.length > 0
-              const persistedGeneration = await Promise.all([
-                result.totalUsage,
-                result.providerMetadata,
-              ])
-                .then(([totalUsage, providerMetadata]) =>
-                  buildPersistedGenerationAnalytics({
-                    usage: totalUsage,
-                    providerMetadata,
-                    usedByok: Boolean(modelResolution.providerApiKeyOverride),
-                    generationMetadata: {
-                      activeToolKeys: resolvedToolPolicy.activeToolKeys,
-                      deniedToolKeysByReason: resolvedToolPolicy.toolEntries
-                        .filter((entry) => entry.reasons.length > 0)
-                        .map((entry) => ({
-                          key: entry.key,
-                          reasons: [...entry.reasons],
-                        })),
-                      orgProviderNativeToolsEnabled:
-                        orgPolicy?.toolPolicy.providerNativeToolsEnabled ?? true,
-                      threadDisabledToolKeys: sanitizedDisabledToolKeys,
-                    },
-                  }),
-                )
-                .catch(() => undefined)
-
-              if (wideEvent) {
-                setWideEventContext(wideEvent, {
-                  usage: {
-                    totalTokens: persistedGeneration?.totalTokens,
-                    outputTokens: persistedGeneration?.outputTokens,
-                    actualCostUsd:
-                      persistedGeneration?.aiCost
-                      ?? persistedGeneration?.publicCost,
-                    usedByok: persistedGeneration?.usedByok,
-                  },
-                  stream: { aborted: isAborted, activePhase: 'finished' },
-                })
-                if (ok && !isAborted) {
-                  finalizeWideEventSuccess(wideEvent, { status: 200 })
-                } else if (!wideEvent.outcome) {
-                  const classification = classifyUnknownChatError()
-                  finalizeWideEventFailure(wideEvent, {
-                    status: 502,
-                    level: classification.severity,
-                    captureMode: classification.captureMode,
-                    retryable: true,
-                    errorTag: 'StreamFailed',
-                    errorCode: classification.code,
-                    message: isAborted
-                      ? 'Stream aborted before completion'
-                      : 'No assistant content generated',
-                    i18nKey: classification.i18nKey,
-                  })
-                }
-                await Effect.runPromise(drainWideEvent(wideEvent)).catch(() => undefined)
-              }
-
-                await finalizeAssistant({
-                  ok,
-                  providerMetadata: persistedGeneration?.providerMetadata,
-                  generationAnalytics: persistedGeneration,
-                  errorMessage: isAborted
-                  ? GENERIC_ASSISTANT_FAILURE_MESSAGE
-                  : ok
-                    ? undefined
-                    : GENERIC_ASSISTANT_FAILURE_MESSAGE,
-                  errorCode: ok ? undefined : ChatErrorCode.Unknown,
-                  errorI18nKey: ok ? undefined : ChatErrorI18nKey.Unknown,
-                })
-              cleanupActiveStream()
-            },
+            abortSignal: streamAbortController.signal,
           })
+          streamMetrics = {
+            totalUsage: result.totalUsage,
+            providerMetadata: result.providerMetadata,
+          }
+          return result.response
         }).pipe(
           Effect.tapError((error) =>
             Effect.gen(function* () {

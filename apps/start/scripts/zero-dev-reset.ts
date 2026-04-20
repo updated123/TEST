@@ -12,14 +12,16 @@
  * Run from apps/start: `bun run zero:reset`
  */
 
+import { createHash } from 'node:crypto'
 import { readFile, unlink } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { Pool } from 'pg'
 
 const appDir = join(import.meta.dir, '..')
 const zeroDir = join(appDir, 'zero')
 const scriptsDir = join(zeroDir, 'scripts')
 const migrationsDir = join(zeroDir, 'migrations')
+const RECEIPT_REPO_KEY_PLACEHOLDER = '__RECEIPT_REPO_KEY__'
 
 async function loadEnv(): Promise<void> {
   const envLocal = join(appDir, '.env.local')
@@ -45,6 +47,30 @@ async function loadEnv(): Promise<void> {
 async function runSql(pool: Pool, sql: string, label: string): Promise<void> {
   await pool.query(sql)
   console.log(`  ✓ ${label}`)
+}
+
+function resolveReceiptRepoKey(): string {
+  const configured = process.env.RECEIPT_REPO_KEY?.trim()
+  if (configured) return configured
+
+  const repoRoot = resolve(appDir, '..', '..').replaceAll('\\', '/')
+  return createHash('sha256').update(repoRoot).digest('hex').slice(0, 12)
+}
+
+/**
+ * Dev resets reapply the checked-in baseline schema directly, so they must
+ * perform the same repo-key rendering that the forward-only migration runner
+ * does. Otherwise compatibility triggers are installed with the raw placeholder
+ * token and every message write fails at runtime.
+ */
+function prepareSchemaSql(sql: string): string {
+  if (!sql.includes(RECEIPT_REPO_KEY_PLACEHOLDER)) {
+    return sql
+  }
+
+  const configuredRepoKey = resolveReceiptRepoKey()
+  const escapedRepoKey = configuredRepoKey.replaceAll("'", "''")
+  return sql.replaceAll(RECEIPT_REPO_KEY_PLACEHOLDER, `'${escapedRepoKey}'`)
 }
 
 async function ensureAuthIndexes(pool: Pool): Promise<void> {
@@ -81,7 +107,7 @@ async function main(): Promise<void> {
 
     console.log('2. Re-applying Zero schema...')
     const schemaPath = join(migrationsDir, 'schema.sql')
-    const schemaSql = await readFile(schemaPath, 'utf-8')
+    const schemaSql = prepareSchemaSql(await readFile(schemaPath, 'utf-8'))
     await runSql(pool, schemaSql, 'schema.sql')
     await ensureAuthIndexes(pool)
 

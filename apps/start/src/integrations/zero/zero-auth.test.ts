@@ -35,6 +35,18 @@ describe('resolveZeroAuthSnapshot', () => {
     })
   })
 
+  it('waits for a signed-in session to gain an active organization', () => {
+    expect(
+      resolveZeroAuthSnapshot({
+        userId: 'member-user',
+        isAnonymous: false,
+        activeOrganizationId: null,
+        loading: false,
+        lastSnapshot: null,
+      }),
+    ).toEqual({ ready: false })
+  })
+
   it('reuses the last resolved snapshot while auth is still hydrating', () => {
     expect(
       resolveZeroAuthSnapshot({

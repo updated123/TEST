@@ -23,27 +23,39 @@ import { ChatErrorI18nKey } from '@/lib/shared/chat-contracts/error-i18n'
 import { ChatOrchestratorService } from '@/lib/backend/chat/services/chat-orchestrator.service'
 import { FreeChatAllowanceService } from '@/lib/backend/chat/services/free-chat-allowance.service'
 import { MessageStoreService } from '@/lib/backend/chat/services/message-store.service'
-import type { ModelStreamResult } from '@/lib/backend/chat/services/model-gateway.service'
-import { ModelGatewayService } from '@/lib/backend/chat/services/model-gateway.service'
 import { ModelPolicyService } from '@/lib/backend/chat/services/model-policy.service'
 import { RateLimitService } from '@/lib/backend/chat/services/rate-limit.service'
+import { ReceiptChatService } from '@/lib/backend/chat/services/receipt-chat.service'
 import { StreamResumeService } from '@/lib/backend/chat/services/stream-resume.service'
 import { ThreadService } from '@/lib/backend/chat/services/thread.service'
 import { ToolPolicyService } from '@/lib/backend/chat/services/tool-policy.service'
-import { ToolRegistryService } from '@/lib/backend/chat/services/tool-registry.service'
 
 let lastStreamRequest: {
-  readonly providerOptions?: Record<string, unknown>
   readonly generateMessageId?: (() => string) | undefined
 } | null = null
 
-const TestModelGatewayLive = Layer.succeed(ModelGatewayService, {
-  streamResponse: ({ messages, providerOptions }) =>
-    Effect.sync<ModelStreamResult>(() => {
+const TestReceiptChatLive = Layer.succeed(ReceiptChatService, {
+  streamResponse: ({ originalMessages, generateMessageId, onFinish }) =>
+    Effect.sync(() => {
+      const assistantMessageId = generateMessageId()
       lastStreamRequest = {
-        providerOptions,
+        generateMessageId: () => assistantMessageId,
       }
-
+      const assistantMessage = {
+        id: assistantMessageId,
+        role: 'assistant',
+        parts: [
+          { type: 'reasoning', text: 'Mocked reasoning trace', state: 'done' },
+          { type: 'text', text: 'Mocked assistant response' },
+        ],
+        metadata: { totalTokens: 8 },
+      } as UIMessage
+      void onFinish({
+        messages: [...originalMessages, assistantMessage],
+        isAborted: false,
+        responseMessage: assistantMessage,
+        isContinuation: false,
+      })
       return {
         totalUsage: Promise.resolve({
           inputTokens: 5,
@@ -60,60 +72,7 @@ const TestModelGatewayLive = Layer.succeed(ModelGatewayService, {
           totalTokens: 8,
         } satisfies LanguageModelUsage),
         providerMetadata: Promise.resolve(undefined),
-        toUIMessageStreamResponse: <TUIMessage extends UIMessage>(options?: {
-          readonly generateMessageId?: (() => string) | undefined
-          readonly onFinish?: (result: {
-            readonly messages: TUIMessage[]
-            readonly isAborted: boolean
-            readonly responseMessage: TUIMessage
-            readonly isContinuation: boolean
-          }) => void | Promise<void>
-        }) => {
-          const onFinish = options?.onFinish
-          lastStreamRequest = {
-            ...lastStreamRequest,
-            generateMessageId: options?.generateMessageId,
-          }
-          const assistantMessage = {
-            id: 'assistant-1',
-            role: 'assistant',
-            parts: [
-              { type: 'reasoning', text: 'Mocked reasoning trace', state: 'done' },
-              { type: 'text', text: 'Mocked assistant response' },
-            ],
-            metadata: { totalTokens: 8 },
-          } as TUIMessage
-
-          const finishedMessages = [...messages, assistantMessage] as TUIMessage[]
-
-          void onFinish?.({
-            messages: finishedMessages,
-            isAborted: false,
-            responseMessage: assistantMessage,
-            isContinuation: false,
-          })
-
-          return new Response('stream-ok', { status: 200 })
-        },
-      }
-    }),
-})
-
-let lastResolvedToolKeys: readonly string[] = []
-
-const RecordingToolRegistryLayer = Layer.succeed(ToolRegistryService, {
-  resolveForModel: ({ resolvedToolKeys }) =>
-    Effect.sync(() => {
-      lastResolvedToolKeys = [...resolvedToolKeys]
-      return {
-        tools: {},
-        activeTools: [],
-        defaultProviderOptions: {
-          openai: {
-            reasoningEffort: 'medium',
-          },
-        },
-        providerOptionsByReasoning: {},
+        response: new Response('stream-ok', { status: 200 }),
       }
     }),
 })
@@ -125,8 +84,7 @@ const TestChatLayer = ChatOrchestratorService.layer.pipe(
   Layer.provideMerge(FreeChatAllowanceService.layerMemory),
   Layer.provideMerge(ModelPolicyService.layerMemory),
   Layer.provideMerge(ToolPolicyService.layer),
-  Layer.provideMerge(RecordingToolRegistryLayer),
-  Layer.provideMerge(TestModelGatewayLive),
+  Layer.provideMerge(TestReceiptChatLive),
   Layer.provideMerge(StreamResumeService.layerMemory),
   Layer.provideMerge(WorkspaceUsageQuotaService.layerNoop),
   Layer.provideMerge(WorkspaceUsageSettlementService.layerNoop),
@@ -138,7 +96,6 @@ beforeEach(() => {
   state.messages.clear()
   state.rateLimits.clear()
   state.freeAllowances.clear()
-  lastResolvedToolKeys = []
   lastStreamRequest = null
 })
 
@@ -272,192 +229,10 @@ describe('chat-backend scaffold', () => {
     )
 
     expect(response.status).toBe(200)
-    expect(lastResolvedToolKeys).toContain('openai.web_search')
-    expect(lastResolvedToolKeys).not.toContain('openai.code_interpreter')
     expect(getMemoryState().threads.get(threadId)?.disabledToolKeys).toEqual([
       'openai.code_interpreter',
     ])
     expect(getMemoryState().threads.get(threadId)?.modeId).toBeUndefined()
-  })
-
-  it('adds AI Gateway ZDR provider options when org policy requires it', async () => {
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const orchestrator = yield* ChatOrchestratorService
-        const created = yield* orchestrator.createThread({
-          userId: 'user-zdr',
-          requestId: 'req-zdr-create',
-          modelId: 'openai/gpt-5-mini',
-        })
-
-        return yield* orchestrator.streamChat({
-          userId: 'user-zdr',
-          threadId: created.threadId,
-          organizationId: 'org-zdr',
-          accessPolicy: paidAccessPolicy,
-          orgPolicy: {
-            organizationId: 'org-zdr',
-            disabledProviderIds: [],
-            disabledModelIds: [],
-            complianceFlags: { require_zdr: true },
-            toolPolicy: {
-              providerNativeToolsEnabled: true,
-              externalToolsEnabled: true,
-              disabledToolKeys: [],
-            },
-            orgKnowledgeEnabled: true,
-            updatedAt: Date.now(),
-          },
-          requestId: 'req-zdr-stream',
-          route: '/api/chat',
-          modelId: 'openai/gpt-5-mini',
-          expectedBranchVersion: 1,
-          message: {
-            id: 'user-zdr-message',
-            role: 'user',
-            parts: [{ type: 'text', text: 'handle sensitive data' }],
-          },
-        })
-      }).pipe(Effect.provide(TestChatLayer)),
-    )
-
-    expect(lastStreamRequest?.providerOptions).toMatchObject({
-      openai: {
-        reasoningEffort: 'medium',
-      },
-      gateway: {
-        caching: 'auto',
-        zeroDataRetention: true,
-      },
-    })
-  })
-
-  it('keeps AI Gateway caching enabled when org policy does not require ZDR', async () => {
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const orchestrator = yield* ChatOrchestratorService
-        const created = yield* orchestrator.createThread({
-          userId: 'user-no-zdr',
-          requestId: 'req-no-zdr-create',
-          modelId: 'openai/gpt-5-mini',
-        })
-
-        return yield* orchestrator.streamChat({
-          userId: 'user-no-zdr',
-          threadId: created.threadId,
-          organizationId: 'org-no-zdr',
-          accessPolicy: paidAccessPolicy,
-          orgPolicy: {
-            organizationId: 'org-no-zdr',
-            disabledProviderIds: [],
-            disabledModelIds: [],
-            complianceFlags: {},
-            toolPolicy: {
-              providerNativeToolsEnabled: true,
-              externalToolsEnabled: true,
-              disabledToolKeys: [],
-            },
-            orgKnowledgeEnabled: true,
-            updatedAt: Date.now(),
-          },
-          requestId: 'req-no-zdr-stream',
-          route: '/api/chat',
-          modelId: 'openai/gpt-5-mini',
-          expectedBranchVersion: 1,
-          message: {
-            id: 'user-no-zdr-message',
-            role: 'user',
-            parts: [{ type: 'text', text: 'regular request' }],
-          },
-        })
-      }).pipe(Effect.provide(TestChatLayer)),
-    )
-
-    expect(lastStreamRequest?.providerOptions).toMatchObject({
-      gateway: {
-        caching: 'auto',
-      },
-    })
-  })
-
-  it('keeps AI Gateway caching enabled for BYOK provider overrides', async () => {
-    const ByokModelPolicyLayer = Layer.succeed(ModelPolicyService, {
-      getOrgPolicy: () => Effect.succeed(undefined),
-      resolveThreadModel: () =>
-        Effect.succeed({
-          modelId: 'openai/gpt-5-mini',
-          source: 'request' as const,
-          reasoningEffort: 'medium' as const,
-          providerApiKeyOverride: {
-            providerId: 'openai' as const,
-            apiKey: 'byok-test-key',
-          },
-        }),
-    })
-
-    const testLayer = ChatOrchestratorService.layer.pipe(
-      Layer.provideMerge(ThreadService.layerMemory),
-      Layer.provideMerge(MessageStoreService.layerMemory),
-      Layer.provideMerge(RateLimitService.layerMemory),
-      Layer.provideMerge(FreeChatAllowanceService.layerMemory),
-      Layer.provideMerge(ByokModelPolicyLayer),
-      Layer.provideMerge(ToolPolicyService.layer),
-      Layer.provideMerge(RecordingToolRegistryLayer),
-      Layer.provideMerge(TestModelGatewayLive),
-      Layer.provideMerge(StreamResumeService.layerMemory),
-      Layer.provideMerge(WorkspaceUsageQuotaService.layerNoop),
-      Layer.provideMerge(WorkspaceUsageSettlementService.layerNoop),
-    )
-
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const orchestrator = yield* ChatOrchestratorService
-        const created = yield* orchestrator.createThread({
-          userId: 'user-byok-cache',
-          requestId: 'req-byok-cache-create',
-          modelId: 'openai/gpt-5-mini',
-        })
-
-        return yield* orchestrator.streamChat({
-          userId: 'user-byok-cache',
-          threadId: created.threadId,
-          organizationId: 'org-byok-cache',
-          accessPolicy: paidAccessPolicy,
-          orgPolicy: {
-            organizationId: 'org-byok-cache',
-            disabledProviderIds: [],
-            disabledModelIds: [],
-            complianceFlags: { require_zdr: true },
-            toolPolicy: {
-              providerNativeToolsEnabled: true,
-              externalToolsEnabled: true,
-              disabledToolKeys: [],
-            },
-            orgKnowledgeEnabled: true,
-            updatedAt: Date.now(),
-          },
-          requestId: 'req-byok-cache-stream',
-          route: '/api/chat',
-          modelId: 'openai/gpt-5-mini',
-          expectedBranchVersion: 1,
-          message: {
-            id: 'user-byok-cache-message',
-            role: 'user',
-            parts: [{ type: 'text', text: 'test byok caching' }],
-          },
-        })
-      }).pipe(Effect.provide(testLayer)),
-    )
-
-    expect(lastStreamRequest?.providerOptions).toMatchObject({
-      gateway: {
-        caching: 'auto',
-      },
-    })
-    expect(
-      (lastStreamRequest?.providerOptions?.gateway as Record<string, unknown>)
-        ?.zeroDataRetention,
-    ).toBeUndefined()
   })
 
   it('creates a new edited user branch and regenerates from it', async () => {

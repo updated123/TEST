@@ -23,7 +23,7 @@
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Pool } from 'pg'
 import type { PoolClient } from 'pg'
@@ -34,7 +34,6 @@ const migrationsDir = join(appDir, 'zero', 'migrations')
 const MIGRATION_TABLE = 'zero_schema_migrations'
 const LOCK_KEY = 4_123_771
 const BASELINE_SCHEMA_FILE = 'schema.sql'
-const DEFAULT_RECEIPT_REPO_KEY = 'receiptfactory'
 export const RECEIPT_REPO_KEY_PLACEHOLDER = '__RECEIPT_REPO_KEY__'
 
 async function loadEnv(): Promise<void> {
@@ -62,9 +61,14 @@ function checksum(input: string): string {
   return createHash('sha256').update(input).digest('hex')
 }
 
+function computeDefaultReceiptRepoKey(): string {
+  const repoRoot = resolve(appDir, '..', '..').replaceAll('\\', '/')
+  return createHash('sha256').update(repoRoot).digest('hex').slice(0, 12)
+}
+
 export function resolveReceiptRepoKey(): string {
   const configured = process.env.RECEIPT_REPO_KEY?.trim()
-  return configured || DEFAULT_RECEIPT_REPO_KEY
+  return configured || computeDefaultReceiptRepoKey()
 }
 
 /**

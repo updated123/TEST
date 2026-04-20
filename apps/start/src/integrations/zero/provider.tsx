@@ -4,6 +4,7 @@ import { useLocation } from '@tanstack/react-router'
 import { schema } from './schema'
 import { mutators } from './mutators'
 import type { ZeroContext } from './schema'
+import { authClient } from '@/lib/frontend/auth/auth-client'
 import { useAppAuth } from '@/lib/frontend/auth/use-auth'
 import { resolveZeroAuthSnapshot } from './zero-auth'
 import type { ZeroAuthSnapshot } from './zero-auth'
@@ -27,9 +28,11 @@ function useZeroAuth(): {
     activeOrganizationId,
     isAnonymous,
     signInAnonymously,
+    refetchSession,
   } = useAppAuth()
   const lastSnapshotRef = useRef<ZeroAuthSnapshot | null>(null)
   const anonymousBootstrapRef = useRef(false)
+  const activeOrganizationRepairAttemptRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (isSelfHosted || loading || user || anonymousBootstrapRef.current) return
@@ -38,6 +41,59 @@ function useZeroAuth(): {
       anonymousBootstrapRef.current = false
     })
   }, [loading, signInAnonymously, user])
+
+  useEffect(() => {
+    if (
+      isSelfHosted ||
+      loading ||
+      !user?.id ||
+      isAnonymous ||
+      activeOrganizationId
+    ) {
+      activeOrganizationRepairAttemptRef.current = null
+      return
+    }
+
+    if (activeOrganizationRepairAttemptRef.current === user.id) {
+      return
+    }
+
+    activeOrganizationRepairAttemptRef.current = user.id
+
+    /**
+     * Session creation can briefly win the race against default-workspace
+     * provisioning, leaving the first post-login session without an active
+     * organization. Repair it immediately so Zero and Receipt stay org-scoped.
+     */
+    void authClient.organization
+      .list()
+      .then(async ({ data, error }) => {
+        if (error || !data || data.length === 0) {
+          return
+        }
+
+        const firstOrganizationId = data[0]?.id?.trim()
+        if (!firstOrganizationId) {
+          return
+        }
+
+        const { error: setActiveError } = await authClient.organization.setActive(
+          {
+            organizationId: firstOrganizationId,
+          },
+        )
+
+        if (!setActiveError) {
+          await refetchSession()
+        }
+      })
+  }, [
+    activeOrganizationId,
+    isAnonymous,
+    loading,
+    refetchSession,
+    user?.id,
+  ])
 
   return useMemo(() => {
     const resolved = resolveZeroAuthSnapshot({
