@@ -133,6 +133,7 @@
   "auth_error_unexpected": "An unexpected error occurred. Please try again.",
   "auth_error_email_not_verified": "Your email is not yet verified. Enter the code we just sent you.",
   "auth_error_verify_first": "You need to create your account or sign in again to verify your email.",
+  "auth_error_local_unverified_stale_account": "This email is tied to an account that was created while email verification was required, but your current setup skips that step. From the repo root run `bun run web:db:reset`, then sign up again. Alternatively set START_ALL_USE_SIGNUP_EMAIL_OTP=1 (for start:all) or VITE_REQUIRE_SIGNUP_EMAIL_OTP=1 (for dev), restart, and complete email verification.",
   "auth_invitation_tied_to_email": "This invitation is tied to this email address.",
   "auth_invitation_use_invited_email": "Use the email address that received the invitation to continue.",
   "auth_invitation_loading": "Loading…",

@@ -13,6 +13,8 @@ import {
 import { initial as initialAgent, reduce as reduceAgent, type AgentEvent } from "../modules/agent";
 import { buildFactoryProjection, initialFactoryState, reduceFactory, type FactoryEvent } from "../modules/factory";
 import { initial as initialJobState, reduce as reduceJob, type JobEvent, type JobStatus } from "../modules/job";
+import { initialComputerUseSessionState, reduceComputerUseSession, type ComputerUseEvent } from "../modules/computer-use";
+import { initialEvalRunState, reduceEvalRun, type EvalRunEvent } from "../modules/eval";
 
 type GenericEvent = Record<string, unknown>;
 type GenericCmd = {
@@ -27,6 +29,8 @@ type StreamKind =
   | "job"
   | "agent.history"
   | "agent.control"
+  | "eval.run"
+  | "computer_use.session"
   | "generic";
 
 type SummaryStatusMap = Readonly<Record<string, number>>;
@@ -70,6 +74,27 @@ type StreamSummary =
       readonly actionFailed: number;
       readonly goalCompleted: boolean;
       readonly lastError?: string;
+    }
+  | {
+      readonly kind: "eval.run";
+      readonly status: "idle" | "running" | "completed" | "failed";
+      readonly scenarioId?: string;
+      readonly runId?: string;
+      readonly handoffMissing: number;
+      readonly groundingMissing: number;
+      readonly overallScore?: number;
+      readonly maxScore?: number;
+    }
+  | {
+      readonly kind: "computer_use.session";
+      readonly status: "idle" | "running" | "completed" | "failed";
+      readonly sessionId?: string;
+      readonly scenarioId?: string;
+      readonly currentStateId?: string;
+      readonly actionCount: number;
+      readonly assertionCount: number;
+      readonly wrongPageCount: number;
+      readonly retryCount: number;
     }
   | {
       readonly kind: "generic";
@@ -307,10 +332,41 @@ const summarizeGeneric = (chain: Chain<GenericEvent>, eventTypes: Readonly<Recor
   topEventTypes: sortedCounts(eventTypes).slice(0, 5),
 });
 
+const summarizeEvalRun = (chain: Chain<GenericEvent>): StreamSummary => {
+  const state = fold(chain as Chain<EvalRunEvent>, reduceEvalRun, initialEvalRunState);
+  return {
+    kind: "eval.run",
+    status: state.status,
+    scenarioId: state.scenarioId,
+    runId: state.runId,
+    handoffMissing: state.missingSections.length,
+    groundingMissing: state.missingGrounding.length,
+    overallScore: state.scorecard?.overallScore,
+    maxScore: state.scorecard?.maxScore,
+  };
+};
+
+const summarizeComputerUseSession = (chain: Chain<GenericEvent>): StreamSummary => {
+  const state = fold(chain as Chain<ComputerUseEvent>, reduceComputerUseSession, initialComputerUseSessionState);
+  return {
+    kind: "computer_use.session",
+    status: state.status,
+    sessionId: state.sessionId,
+    scenarioId: state.scenarioId,
+    currentStateId: state.currentStateId,
+    actionCount: state.actionCount,
+    assertionCount: state.assertions.length,
+    wrongPageCount: state.wrongPageCount,
+    retryCount: state.retryCount,
+  };
+};
+
 const classifyStream = (stream: string, eventTypes: Readonly<Record<string, number>>): StreamKind => {
   const types = Object.keys(eventTypes);
   if (stream.startsWith("factory/objectives/")) return "factory.objective";
   if (stream === "jobs" || stream.startsWith("jobs/")) return "job";
+  if (stream.startsWith("eval/runs/")) return "eval.run";
+  if (stream.startsWith("computer_use/sessions/")) return "computer_use.session";
   if (types.some((type) => CONTROL_RECEIPT_TYPES.has(type as never))) return "agent.control";
   if (types.length > 0 && types.every((type) => AGENT_EVENT_TYPES.has(type))) return "agent.history";
   return "generic";
@@ -325,6 +381,10 @@ const statusCountsForSummary = (summary: StreamSummary): SummaryStatusMap => {
     case "agent.history":
       return summary.statusCounts;
     case "agent.control":
+      return { [summary.status]: 1 };
+    case "eval.run":
+      return { [summary.status]: 1 };
+    case "computer_use.session":
       return { [summary.status]: 1 };
     case "generic":
     default:
@@ -342,6 +402,10 @@ const describeSummary = (summary: StreamSummary): string => {
       return `runs=${summary.runCount} statuses=${sortedCounts(summary.statusCounts).map((entry) => `${entry.type}:${entry.count}`).join(",") || "none"} tools=${summary.toolCalls} finals=${summary.finalResponses}`;
     case "agent.control":
       return `status=${summary.status} selections=${summary.actionSelections} completed=${summary.actionCompleted} failed=${summary.actionFailed}`;
+    case "eval.run":
+      return `status=${summary.status} run=${summary.runId ?? "unknown"} scenario=${summary.scenarioId ?? "unknown"} score=${summary.overallScore ?? 0}/${summary.maxScore ?? 0} missing=${summary.handoffMissing + summary.groundingMissing}`;
+    case "computer_use.session":
+      return `status=${summary.status} session=${summary.sessionId ?? "unknown"} state=${summary.currentStateId ?? "unknown"} actions=${summary.actionCount} assertions=${summary.assertionCount} wrongPages=${summary.wrongPageCount}`;
     case "generic":
     default:
       return `runIds=${summary.runCount} types=${summary.topEventTypes.map((entry) => `${entry.type}:${entry.count}`).join(",") || "none"}`;
@@ -362,6 +426,10 @@ const summarizeStream = (
       return summarizeAgentHistory(chain);
     case "agent.control":
       return summarizeAgentControl(chain);
+    case "eval.run":
+      return summarizeEvalRun(chain);
+    case "computer_use.session":
+      return summarizeComputerUseSession(chain);
     case "generic":
     default:
       return summarizeGeneric(chain, eventTypes);
@@ -473,6 +541,8 @@ export const runReceiptDstAudit = async (
     job: 0,
     "agent.history": 0,
     "agent.control": 0,
+    "eval.run": 0,
+    "computer_use.session": 0,
     generic: 0,
   };
   const statusCounts: Record<string, Record<string, number>> = {};

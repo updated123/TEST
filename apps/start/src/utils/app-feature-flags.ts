@@ -27,6 +27,26 @@ const APP_INSTANCE_MODE: 'cloud' | 'self_hosted' =
     ? 'self_hosted'
     : 'cloud'
 
+const rawDisableEmailVerificationOtp =
+  import.meta.env.VITE_DISABLE_EMAIL_VERIFICATION_OTP === 'true' ||
+  import.meta.env.VITE_DISABLE_EMAIL_VERIFICATION_OTP === '1'
+
+const requireSignupEmailOtpInDev =
+  import.meta.env.VITE_REQUIRE_SIGNUP_EMAIL_OTP === 'true' ||
+  import.meta.env.VITE_REQUIRE_SIGNUP_EMAIL_OTP === '1'
+
+/**
+ * Cloud sign-up skips the email OTP step when:
+ * - running the Vite dev server (`bun run dev`), unless
+ *   `VITE_REQUIRE_SIGNUP_EMAIL_OTP=1`, or
+ * - `VITE_DISABLE_EMAIL_VERIFICATION_OTP=1` was set at build time for the
+ *   production web bundle used by `bun run start:all`.
+ */
+export const isEmailVerificationOtpDisabled =
+  APP_INSTANCE_MODE === 'cloud' &&
+  (rawDisableEmailVerificationOtp ||
+    (import.meta.env.DEV && !requireSignupEmailOtpInDev))
+
 const APP_FEATURE_FLAGS: AppFeatureFlags = Object.freeze({
   instanceMode: APP_INSTANCE_MODE,
   selfHostSource: (import.meta.env.VITE_SELF_HOST_SOURCE ?? '')

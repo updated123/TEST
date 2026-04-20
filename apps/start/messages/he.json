@@ -133,6 +133,7 @@
   "auth_error_unexpected": "אירעה שגיאה. נסו שוב.",
   "auth_error_email_not_verified": "האימייל שלכם עדיין לא אומת. הזינו את הקוד שזה עתה שלחנו.",
   "auth_error_verify_first": "צריך ליצור חשבון או להתחבר שוב כדי לאמת את האימייל.",
+  "auth_error_local_unverified_stale_account": "האימייל הזה משויך לחשבון שנוצר כשאימות דוא\"ל היה חובה, אבל בהגדרה הנוכחית מדלגים עליו. מהשורש של הפרויקט הריצו `bun run web:db:reset` והירשמו מחדש. אפשר גם להגדיר START_ALL_USE_SIGNUP_EMAIL_OTP=1 (עם start:all) או VITE_REQUIRE_SIGNUP_EMAIL_OTP=1 (ב־dev), לאתחל, ולהשלים אימות.",
   "auth_invitation_tied_to_email": "ההזמנה הזו משויכת לכתובת האימייל הזו.",
   "auth_invitation_use_invited_email": "השתמשו בכתובת האימייל שקיבלה את ההזמנה כדי להמשיך.",
   "auth_invitation_loading": "טוען…",

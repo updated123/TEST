@@ -1,16 +1,25 @@
 import { createHash } from "node:crypto";
 
 import { createRuntime, type Runtime } from "@receipt/core/runtime";
+import { fold } from "@receipt/core/chain";
 import { and, desc, eq, gte, lt, max, or, sql } from "drizzle-orm";
 
 import { getProjectionOffset, getReceiptDb, latestGlobalSeq, listChangedStreams, listStreamsByPrefix, setProjectionOffset } from "./client";
 import { jsonParse, jsonParseOptional, jsonStringify } from "./json";
 import * as schema from "./schema";
 import {
+  appChatSessionStreamFromStream,
+  isAppChatSessionStream,
+  parseAppChatSessionStream,
+  projectAppChatContextFromReceipts,
+  type AppChatContextProjection,
+} from "../agents/app/chat-context";
+import {
   chatSessionStreamFromStream,
   isFactoryChatSessionStream,
   parseFactoryChatSessionStream,
   projectFactoryChatContextFromReceipts,
+  type FactoryChatContextSourceRef,
   type FactoryChatContextProjection,
 } from "../agents/factory/chat-context";
 import type { MemoryCmd, MemoryEvent, MemoryState } from "../adapters/memory-tools";
@@ -19,12 +28,16 @@ import { buildFactoryProjection } from "../modules/factory/selectors";
 import type { FactoryCmd, FactoryEvent } from "../modules/factory/events";
 import type { FactoryProjection, FactoryState } from "../modules/factory/types";
 import { decideMemory, initialMemoryState, reduceMemory } from "../adapters/memory-tools";
+import { initialComputerUseSessionState, reduceComputerUseSession, type ComputerUseEvent, type ComputerUseSessionState } from "../modules/computer-use";
+import { initialEvalRunState, reduceEvalRun, type EvalRunEvent, type EvalRunState, type EvalScorecard } from "../modules/eval";
 import { sqliteBranchStore, sqliteReceiptStore } from "../adapters/sqlite";
 
 export const JOB_PROJECTOR = "job_projection";
 export const OBJECTIVE_PROJECTOR = "objective_projection";
 export const CHAT_CONTEXT_PROJECTOR = "chat_context_projection";
 export const MEMORY_PROJECTOR = "memory_projection";
+export const EVAL_RUN_PROJECTOR = "eval_run_projection";
+export const COMPUTER_USE_SESSION_PROJECTOR = "computer_use_session_projection";
 
 const normalizeSessionMessageText = (value: string): string =>
   value.replace(/\s+/g, " ").trim();
@@ -45,35 +58,51 @@ const stableSessionMessageId = (input: {
     .digest("hex")
     .slice(0, 20)}`;
 
+type SessionMessageProjectionInput = {
+  readonly chatId: string;
+  readonly profileId: string;
+  readonly conversation: ReadonlyArray<{
+    readonly role: "user" | "assistant";
+    readonly text: string;
+    readonly runId: string;
+    readonly ts: number;
+    readonly refs: ReadonlyArray<FactoryChatContextSourceRef>;
+  }>;
+  readonly source: {
+    readonly sessionStream: string;
+  };
+};
+
 const syncSessionMessageProjection = (
   dataDir: string,
-  projection: FactoryChatContextProjection,
+  input: {
+    readonly projection: SessionMessageProjectionInput;
+    readonly repoKey: string;
+  },
 ): void => {
-  const parsed = parseFactoryChatSessionStream(projection.source.sessionStream);
-  if (!parsed) return;
   const db = getReceiptDb(dataDir);
   db.write(() => {
     db.orm.delete(schema.sessionMessages)
-      .where(eq(schema.sessionMessages.sessionStream, projection.source.sessionStream))
+      .where(eq(schema.sessionMessages.sessionStream, input.projection.source.sessionStream))
       .run();
-    if (projection.conversation.length === 0) return;
+    if (input.projection.conversation.length === 0) return;
     db.orm.insert(schema.sessionMessages)
-      .values(projection.conversation.map((message) => {
+      .values(input.projection.conversation.map((message) => {
         const orderKey = message.refs.reduce(
           (min, ref) => Math.min(min, ref.globalSeq ?? ref.ts),
           Number.POSITIVE_INFINITY,
         );
         return {
           messageId: stableSessionMessageId({
-            sessionStream: projection.source.sessionStream,
+            sessionStream: input.projection.source.sessionStream,
             runId: message.runId,
             role: message.role,
             text: message.text,
           }),
-          sessionStream: projection.source.sessionStream,
-          chatId: projection.chatId,
-          profileId: projection.profileId,
-          repoKey: parsed.repoKey,
+          sessionStream: input.projection.source.sessionStream,
+          chatId: input.projection.chatId,
+          profileId: input.projection.profileId,
+          repoKey: input.repoKey,
           runId: message.runId,
           role: message.role,
           text: message.text,
@@ -95,9 +124,29 @@ const scopeFromMemoryStream = (stream: string): string | undefined =>
   stream.startsWith("memory/") ? stream.slice("memory/".length) : undefined;
 
 const sessionStreamFromChangedStream = (stream: string): string | undefined =>
-  isFactoryChatSessionStream(stream) ? stream : chatSessionStreamFromStream(stream);
+  isAppChatSessionStream(stream)
+    ? stream
+    : isFactoryChatSessionStream(stream)
+      ? stream
+      : appChatSessionStreamFromStream(stream) ?? chatSessionStreamFromStream(stream);
 
 const prefixUpperBound = (prefix: string): string => `${prefix}\uffff`;
+
+type GenericEmitCmd<Event extends { readonly type: string }> = {
+  readonly type: "emit";
+  readonly event: Event;
+  readonly eventId: string;
+  readonly expectedPrev?: string;
+};
+
+const createEvalProjectionRuntime = <Event extends { readonly type: string }>(dataDir: string) =>
+  createRuntime<GenericEmitCmd<Event>, Event, { readonly ok: true }>(
+    sqliteReceiptStore<Event>(dataDir),
+    sqliteBranchStore(dataDir),
+    (cmd) => [cmd.event],
+    (state) => state,
+    { ok: true },
+  );
 
 export type StoredJobProjection = {
   readonly id: string;
@@ -625,8 +674,8 @@ export const listObjectiveProjectionRows = (
 export const syncChatContextProjectionStream = async (
   dataDir: string,
   sessionStream: string,
-): Promise<FactoryChatContextProjection | undefined> => {
-  if (!isFactoryChatSessionStream(sessionStream)) return undefined;
+): Promise<FactoryChatContextProjection | AppChatContextProjection | undefined> => {
+  if (!isFactoryChatSessionStream(sessionStream) && !isAppChatSessionStream(sessionStream)) return undefined;
   const db = getReceiptDb(dataDir);
   const runStreamPrefix = `${sessionStream}/runs/`;
   const rows = db.read(() => db.orm.select({
@@ -659,19 +708,26 @@ export const syncChatContextProjectionStream = async (
     });
     return undefined;
   }
-  const projection = projectFactoryChatContextFromReceipts({
-    sessionStream,
-    receipts: rows.map((row) => ({
-      stream: row.stream,
-      ts: Number(row.ts),
-      hash: row.hash,
-      id: row.receiptId,
-      eventType: row.eventType,
-      globalSeq: Number(row.globalSeq),
-      body: jsonParse(row.bodyJson, {} as never),
-    })),
-    updatedAt: Date.now(),
-  });
+  const receiptRows = rows.map((row) => ({
+    stream: row.stream,
+    ts: Number(row.ts),
+    hash: row.hash,
+    id: row.receiptId,
+    eventType: row.eventType,
+    globalSeq: Number(row.globalSeq),
+    body: jsonParse(row.bodyJson, {} as never),
+  }));
+  const projection = isAppChatSessionStream(sessionStream)
+    ? projectAppChatContextFromReceipts({
+        sessionStream,
+        receipts: receiptRows,
+        updatedAt: Date.now(),
+      })
+    : projectFactoryChatContextFromReceipts({
+        sessionStream,
+        receipts: receiptRows,
+        updatedAt: Date.now(),
+      });
   if (!projection) {
     db.write(() => {
       db.orm.delete(schema.chatContextProjection)
@@ -683,6 +739,12 @@ export const syncChatContextProjectionStream = async (
     });
     return undefined;
   }
+  const boundObjectiveId = "bindings" in projection
+    ? projection.bindings.objectiveId ?? null
+    : null;
+  const latestRunId = "bindings" in projection
+    ? projection.bindings.latestRunId ?? null
+    : null;
   db.write(() => {
     db.orm.insert(schema.chatContextProjection)
       .values({
@@ -690,8 +752,8 @@ export const syncChatContextProjectionStream = async (
         chatId: projection.chatId,
         profileId: projection.profileId,
         updatedAt: projection.updatedAt,
-        boundObjectiveId: projection.bindings.objectiveId ?? null,
-        latestRunId: projection.bindings.latestRunId ?? null,
+        boundObjectiveId,
+        latestRunId,
         lastGlobalSeq: projection.source.lastGlobalSeq,
         contextJson: jsonStringify(projection),
       })
@@ -701,15 +763,23 @@ export const syncChatContextProjectionStream = async (
           chatId: projection.chatId,
           profileId: projection.profileId,
           updatedAt: projection.updatedAt,
-          boundObjectiveId: projection.bindings.objectiveId ?? null,
-          latestRunId: projection.bindings.latestRunId ?? null,
+          boundObjectiveId,
+          latestRunId,
           lastGlobalSeq: projection.source.lastGlobalSeq,
           contextJson: jsonStringify(projection),
         },
       })
       .run();
   });
-  syncSessionMessageProjection(dataDir, projection);
+  const repoKey = isAppChatSessionStream(sessionStream)
+    ? parseAppChatSessionStream(sessionStream)?.repoKey
+    : parseFactoryChatSessionStream(sessionStream)?.repoKey;
+  if (repoKey) {
+    syncSessionMessageProjection(dataDir, {
+      projection,
+      repoKey,
+    });
+  }
   return projection;
 };
 
@@ -718,7 +788,10 @@ export const syncChangedChatContextProjections = async (
 ): Promise<ReadonlyArray<string>> => {
   const db = getReceiptDb(dataDir);
   const lastOffset = getProjectionOffset(db, CHAT_CONTEXT_PROJECTOR);
-  const changed = listChangedStreams(db, { afterGlobalSeq: lastOffset, streamPrefix: "agents/factory/" });
+  const changed = [
+    ...listChangedStreams(db, { afterGlobalSeq: lastOffset, streamPrefix: "agents/factory/" }),
+    ...listChangedStreams(db, { afterGlobalSeq: lastOffset, streamPrefix: "apps/start/" }),
+  ];
   const sessionMessageCount = Number(
     db.read(() => db.orm.select({ value: sql<number>`count(*)` })
       .from(schema.sessionMessages)
@@ -726,7 +799,10 @@ export const syncChangedChatContextProjections = async (
   );
   const bootstrapStreams = changed.length === 0 && lastOffset === 0
     || changed.length === 0 && sessionMessageCount === 0
-    ? listStreamsByPrefix(db, "agents/factory/").filter((stream) => isFactoryChatSessionStream(stream))
+    ? [
+        ...listStreamsByPrefix(db, "agents/factory/").filter((stream) => isFactoryChatSessionStream(stream)),
+        ...listStreamsByPrefix(db, "apps/start/").filter((stream) => isAppChatSessionStream(stream)),
+      ]
     : [];
   const streams = changed.length > 0
     ? [...new Set(
@@ -787,6 +863,382 @@ export const readChatContextProjectionVersion = (
     .where(eq(schema.chatContextProjection.stream, sessionStream))
     .get());
   return row ? Number(row.lastGlobalSeq) : undefined;
+};
+
+export type StoredEvalRunProjection = {
+  readonly runId: string;
+  readonly stream: string;
+  readonly scenarioId: string;
+  readonly kind: string;
+  readonly status: "idle" | "running" | "completed" | "failed";
+  readonly repoRoot?: string;
+  readonly workspacePath?: string;
+  readonly computerUseSessionId?: string;
+  readonly artifactsRoot: string;
+  readonly groundingPath?: string;
+  readonly handoffPath?: string;
+  readonly oraclePath?: string;
+  readonly reportPath?: string;
+  readonly summary?: string;
+  readonly startedAt: number;
+  readonly completedAt?: number;
+  readonly scorecard: EvalScorecard;
+  readonly failureCategories: ReadonlyArray<string>;
+  readonly state: EvalRunState;
+  readonly updatedAt: number;
+};
+
+export type StoredComputerUseSessionProjection = {
+  readonly sessionId: string;
+  readonly stream: string;
+  readonly runId?: string;
+  readonly scenarioId?: string;
+  readonly status: "idle" | "running" | "completed" | "failed";
+  readonly currentStateId?: string;
+  readonly currentUrl?: string;
+  readonly latestScreenshotPath?: string;
+  readonly latestText: ReadonlyArray<string>;
+  readonly assertions: ComputerUseSessionState["assertions"];
+  readonly actionCount: number;
+  readonly wrongPageCount: number;
+  readonly retryCount: number;
+  readonly unnecessaryNavigationCount: number;
+  readonly recoveryCount: number;
+  readonly startedAt?: number;
+  readonly completedAt?: number;
+  readonly state: ComputerUseSessionState;
+  readonly updatedAt: number;
+};
+
+const evalScorecardFromState = (state: EvalRunState): EvalScorecard =>
+  state.scorecard ?? {
+    passed: false,
+    overallScore: 0,
+    maxScore: 0,
+    deterministic: {
+      taskCompletion: "weak",
+      handoffCompleteness: "weak",
+      failureRecovery: "weak",
+      testPassRate: 0,
+      revertRate: 0,
+    },
+    hybrid: {
+      abstractionChoice: "not_evaluated",
+      reviewQuality: "not_evaluated",
+      proportionality: "not_evaluated",
+      unnecessaryComplexity: "not_evaluated",
+      wrongSubsystemChoice: "not_evaluated",
+      graderStatus: "deterministic_only",
+    },
+    failureCategories: state.status === "failed" ? ["run_failed"] : [],
+  };
+
+export const syncEvalRunProjectionStream = async (
+  dataDir: string,
+  stream: string,
+): Promise<EvalRunState | undefined> => {
+  if (!stream.startsWith("eval/runs/")) return undefined;
+  const runtime = createEvalProjectionRuntime<EvalRunEvent>(dataDir);
+  const db = getReceiptDb(dataDir);
+  const chain = await runtime.chain(stream);
+  if (chain.length === 0) {
+    db.write(() => {
+      db.orm.delete(schema.evalRunProjection)
+        .where(eq(schema.evalRunProjection.stream, stream))
+        .run();
+    });
+    return undefined;
+  }
+  const state = fold(chain, reduceEvalRun, initialEvalRunState);
+  const runId = state.runId;
+  if (!runId) return undefined;
+  const scorecard = evalScorecardFromState(state);
+  db.write(() => {
+    db.orm.insert(schema.evalRunProjection)
+      .values({
+        runId,
+        stream,
+        scenarioId: state.scenarioId ?? "unknown",
+        kind: state.kind ?? "unknown",
+        status: state.status,
+        repoRoot: state.repoRoot ?? null,
+        workspacePath: state.workspacePath ?? null,
+        computerUseSessionId: state.computerUseSessionId ?? null,
+        artifactsRoot: state.artifactsRoot ?? "",
+        groundingPath: state.groundingPath ?? null,
+        handoffPath: state.handoffPath ?? null,
+        oraclePath: state.oraclePath ?? null,
+        reportPath: state.reportPath ?? null,
+        summary: state.summary ?? null,
+        startedAt: state.startedAt ?? 0,
+        completedAt: state.completedAt ?? null,
+        scorecardJson: jsonStringify(scorecard),
+        failureCategoriesJson: jsonStringify(scorecard.failureCategories),
+        stateJson: jsonStringify(state),
+        updatedAt: chain.at(-1)?.ts ?? Date.now(),
+      })
+      .onConflictDoUpdate({
+        target: schema.evalRunProjection.runId,
+        set: {
+          stream,
+          scenarioId: state.scenarioId ?? "unknown",
+          kind: state.kind ?? "unknown",
+          status: state.status,
+          repoRoot: state.repoRoot ?? null,
+          workspacePath: state.workspacePath ?? null,
+          computerUseSessionId: state.computerUseSessionId ?? null,
+          artifactsRoot: state.artifactsRoot ?? "",
+          groundingPath: state.groundingPath ?? null,
+          handoffPath: state.handoffPath ?? null,
+          oraclePath: state.oraclePath ?? null,
+          reportPath: state.reportPath ?? null,
+          summary: state.summary ?? null,
+          startedAt: state.startedAt ?? 0,
+          completedAt: state.completedAt ?? null,
+          scorecardJson: jsonStringify(scorecard),
+          failureCategoriesJson: jsonStringify(scorecard.failureCategories),
+          stateJson: jsonStringify(state),
+          updatedAt: chain.at(-1)?.ts ?? Date.now(),
+        },
+      })
+      .run();
+  });
+  return state;
+};
+
+export const syncChangedEvalRunProjections = async (
+  dataDir: string,
+): Promise<ReadonlyArray<string>> => {
+  const db = getReceiptDb(dataDir);
+  const lastOffset = getProjectionOffset(db, EVAL_RUN_PROJECTOR);
+  const changed = listChangedStreams(db, { afterGlobalSeq: lastOffset, streamPrefix: "eval/runs/" });
+  const bootstrapStreams = changed.length === 0 && lastOffset === 0
+    ? listStreamsByPrefix(db, "eval/runs/")
+    : [];
+  const streams = changed.length > 0 ? changed.map((entry) => entry.stream) : bootstrapStreams;
+  if (streams.length === 0) return [];
+  for (const stream of streams) {
+    await syncEvalRunProjectionStream(dataDir, stream);
+  }
+  setProjectionOffset(db, EVAL_RUN_PROJECTOR, latestGlobalSeq(db));
+  return streams;
+};
+
+const toStoredEvalRunProjection = (row: {
+  readonly runId: string;
+  readonly stream: string;
+  readonly scenarioId: string;
+  readonly kind: string;
+  readonly status: string;
+  readonly repoRoot: string | null;
+  readonly workspacePath: string | null;
+  readonly computerUseSessionId: string | null;
+  readonly artifactsRoot: string;
+  readonly groundingPath: string | null;
+  readonly handoffPath: string | null;
+  readonly oraclePath: string | null;
+  readonly reportPath: string | null;
+  readonly summary: string | null;
+  readonly startedAt: number;
+  readonly completedAt: number | null;
+  readonly scorecardJson: string | null;
+  readonly failureCategoriesJson: string;
+  readonly stateJson: string;
+  readonly updatedAt: number;
+}): StoredEvalRunProjection => {
+  const state = jsonParse<EvalRunState>(row.stateJson, initialEvalRunState);
+  return {
+    runId: row.runId,
+    stream: row.stream,
+    scenarioId: row.scenarioId,
+    kind: row.kind,
+    status: row.status as StoredEvalRunProjection["status"],
+    repoRoot: row.repoRoot ?? undefined,
+    workspacePath: row.workspacePath ?? undefined,
+    computerUseSessionId: row.computerUseSessionId ?? undefined,
+    artifactsRoot: row.artifactsRoot,
+    groundingPath: row.groundingPath ?? undefined,
+    handoffPath: row.handoffPath ?? undefined,
+    oraclePath: row.oraclePath ?? undefined,
+    reportPath: row.reportPath ?? undefined,
+    summary: row.summary ?? undefined,
+    startedAt: Number(row.startedAt),
+    completedAt: row.completedAt ?? undefined,
+    scorecard: row.scorecardJson
+      ? jsonParse<EvalScorecard>(row.scorecardJson, evalScorecardFromState(state))
+      : evalScorecardFromState(state),
+    failureCategories: jsonParse<ReadonlyArray<string>>(row.failureCategoriesJson, []),
+    state,
+    updatedAt: Number(row.updatedAt),
+  };
+};
+
+export const readEvalRunProjection = (
+  dataDir: string,
+  runId: string,
+): StoredEvalRunProjection | undefined => {
+  const db = getReceiptDb(dataDir);
+  const row = db.read(() => db.orm.select()
+    .from(schema.evalRunProjection)
+    .where(eq(schema.evalRunProjection.runId, runId))
+    .get());
+  return row ? toStoredEvalRunProjection(row) : undefined;
+};
+
+export const listEvalRunProjectionRows = (
+  dataDir: string,
+  options: { readonly limit?: number } = {},
+): ReadonlyArray<StoredEvalRunProjection> => {
+  const db = getReceiptDb(dataDir);
+  const limit = Math.max(1, Math.min(options.limit ?? 50, 500));
+  const rows = db.read(() => db.orm.select()
+    .from(schema.evalRunProjection)
+    .orderBy(desc(schema.evalRunProjection.updatedAt), desc(schema.evalRunProjection.startedAt))
+    .limit(limit)
+    .all());
+  return rows.map(toStoredEvalRunProjection);
+};
+
+export const syncComputerUseSessionProjectionStream = async (
+  dataDir: string,
+  stream: string,
+): Promise<ComputerUseSessionState | undefined> => {
+  if (!stream.startsWith("computer_use/sessions/")) return undefined;
+  const runtime = createEvalProjectionRuntime<ComputerUseEvent>(dataDir);
+  const db = getReceiptDb(dataDir);
+  const chain = await runtime.chain(stream);
+  if (chain.length === 0) {
+    db.write(() => {
+      db.orm.delete(schema.computerUseSessionProjection)
+        .where(eq(schema.computerUseSessionProjection.stream, stream))
+        .run();
+    });
+    return undefined;
+  }
+  const state = fold(chain, reduceComputerUseSession, initialComputerUseSessionState);
+  const sessionId = state.sessionId;
+  if (!sessionId) return undefined;
+  db.write(() => {
+    db.orm.insert(schema.computerUseSessionProjection)
+      .values({
+        sessionId,
+        stream,
+        runId: state.runId ?? null,
+        scenarioId: state.scenarioId ?? null,
+        status: state.status,
+        currentStateId: state.currentStateId ?? null,
+        currentUrl: state.currentUrl ?? null,
+        latestScreenshotPath: state.latestScreenshotPath ?? null,
+        latestTextJson: jsonStringify(state.latestText),
+        assertionsJson: jsonStringify(state.assertions),
+        actionCount: state.actionCount,
+        wrongPageCount: state.wrongPageCount,
+        retryCount: state.retryCount,
+        unnecessaryNavigationCount: state.unnecessaryNavigationCount,
+        recoveryCount: state.recoveryCount,
+        startedAt: state.startedAt ?? null,
+        completedAt: state.completedAt ?? null,
+        stateJson: jsonStringify(state),
+        updatedAt: chain.at(-1)?.ts ?? Date.now(),
+      })
+      .onConflictDoUpdate({
+        target: schema.computerUseSessionProjection.sessionId,
+        set: {
+          stream,
+          runId: state.runId ?? null,
+          scenarioId: state.scenarioId ?? null,
+          status: state.status,
+          currentStateId: state.currentStateId ?? null,
+          currentUrl: state.currentUrl ?? null,
+          latestScreenshotPath: state.latestScreenshotPath ?? null,
+          latestTextJson: jsonStringify(state.latestText),
+          assertionsJson: jsonStringify(state.assertions),
+          actionCount: state.actionCount,
+          wrongPageCount: state.wrongPageCount,
+          retryCount: state.retryCount,
+          unnecessaryNavigationCount: state.unnecessaryNavigationCount,
+          recoveryCount: state.recoveryCount,
+          startedAt: state.startedAt ?? null,
+          completedAt: state.completedAt ?? null,
+          stateJson: jsonStringify(state),
+          updatedAt: chain.at(-1)?.ts ?? Date.now(),
+        },
+      })
+      .run();
+  });
+  return state;
+};
+
+export const syncChangedComputerUseSessionProjections = async (
+  dataDir: string,
+): Promise<ReadonlyArray<string>> => {
+  const db = getReceiptDb(dataDir);
+  const lastOffset = getProjectionOffset(db, COMPUTER_USE_SESSION_PROJECTOR);
+  const changed = listChangedStreams(db, { afterGlobalSeq: lastOffset, streamPrefix: "computer_use/sessions/" });
+  const bootstrapStreams = changed.length === 0 && lastOffset === 0
+    ? listStreamsByPrefix(db, "computer_use/sessions/")
+    : [];
+  const streams = changed.length > 0 ? changed.map((entry) => entry.stream) : bootstrapStreams;
+  if (streams.length === 0) return [];
+  for (const stream of streams) {
+    await syncComputerUseSessionProjectionStream(dataDir, stream);
+  }
+  setProjectionOffset(db, COMPUTER_USE_SESSION_PROJECTOR, latestGlobalSeq(db));
+  return streams;
+};
+
+const toStoredComputerUseSessionProjection = (row: {
+  readonly sessionId: string;
+  readonly stream: string;
+  readonly runId: string | null;
+  readonly scenarioId: string | null;
+  readonly status: string;
+  readonly currentStateId: string | null;
+  readonly currentUrl: string | null;
+  readonly latestScreenshotPath: string | null;
+  readonly latestTextJson: string;
+  readonly assertionsJson: string;
+  readonly actionCount: number;
+  readonly wrongPageCount: number;
+  readonly retryCount: number;
+  readonly unnecessaryNavigationCount: number;
+  readonly recoveryCount: number;
+  readonly startedAt: number | null;
+  readonly completedAt: number | null;
+  readonly stateJson: string;
+  readonly updatedAt: number;
+}): StoredComputerUseSessionProjection => ({
+  sessionId: row.sessionId,
+  stream: row.stream,
+  runId: row.runId ?? undefined,
+  scenarioId: row.scenarioId ?? undefined,
+  status: row.status as StoredComputerUseSessionProjection["status"],
+  currentStateId: row.currentStateId ?? undefined,
+  currentUrl: row.currentUrl ?? undefined,
+  latestScreenshotPath: row.latestScreenshotPath ?? undefined,
+  latestText: jsonParse<ReadonlyArray<string>>(row.latestTextJson, []),
+  assertions: jsonParse<ComputerUseSessionState["assertions"]>(row.assertionsJson, []),
+  actionCount: Number(row.actionCount),
+  wrongPageCount: Number(row.wrongPageCount),
+  retryCount: Number(row.retryCount),
+  unnecessaryNavigationCount: Number(row.unnecessaryNavigationCount),
+  recoveryCount: Number(row.recoveryCount),
+  startedAt: row.startedAt ?? undefined,
+  completedAt: row.completedAt ?? undefined,
+  state: jsonParse<ComputerUseSessionState>(row.stateJson, initialComputerUseSessionState),
+  updatedAt: Number(row.updatedAt),
+});
+
+export const readComputerUseSessionProjection = (
+  dataDir: string,
+  sessionId: string,
+): StoredComputerUseSessionProjection | undefined => {
+  const db = getReceiptDb(dataDir);
+  const row = db.read(() => db.orm.select()
+    .from(schema.computerUseSessionProjection)
+    .where(eq(schema.computerUseSessionProjection.sessionId, sessionId))
+    .get());
+  return row ? toStoredComputerUseSessionProjection(row) : undefined;
 };
 
 export const rebuildMemoryProjection = async (dataDir: string): Promise<void> => {

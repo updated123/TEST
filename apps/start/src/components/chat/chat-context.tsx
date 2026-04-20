@@ -210,6 +210,11 @@ type OptimisticThreadBranchState = {
   readonly branchVersion: number
 }
 
+type ChatRuntimeStatusLine = {
+  readonly text: string
+  readonly tone: 'muted' | 'error'
+}
+
 type ChatMessagesContextValue = {
   messages: ChatUIMessage[]
   status: ReturnType<typeof useAIChat<ChatUIMessage>>['status']
@@ -219,6 +224,7 @@ type ChatMessagesContextValue = {
   latestAssistantUsage?: LanguageModelUsage
   branchCost?: number
   showBranchCost: boolean
+  runtimeStatusLine?: ChatRuntimeStatusLine
 }
 
 const ChatMessagesContext = createContext<ChatMessagesContextValue | null>(null)
@@ -229,6 +235,142 @@ const ChatMessageActionsContext =
 type PendingOptimisticAttachmentManifest = {
   readonly text: string
   readonly attachments: readonly ChatAttachment[]
+}
+
+type ReceiptRunStatusSnapshot = {
+  readonly runId: string
+  readonly status?: 'running' | 'failed' | 'completed'
+  readonly updatedAt: number
+}
+
+/**
+ * Receipt projections can arrive before the full run history is materialized in
+ * Postgres. This parser accepts partial projection payloads and extracts only
+ * the run fields needed for a compact UI progress line.
+ */
+function parseReceiptRunSnapshots(
+  contextJson: unknown,
+): readonly ReceiptRunStatusSnapshot[] {
+  if (!contextJson || typeof contextJson !== 'object') return []
+  if (!('runs' in contextJson) || !Array.isArray(contextJson.runs)) return []
+
+  return contextJson.runs
+    .map((run): ReceiptRunStatusSnapshot | null => {
+      if (!run || typeof run !== 'object') return null
+      if (!('runId' in run) || typeof run.runId !== 'string') return null
+
+      const status =
+        'status' in run &&
+        (run.status === 'running' ||
+          run.status === 'failed' ||
+          run.status === 'completed')
+          ? run.status
+          : undefined
+      const updatedAt =
+        'updatedAt' in run && typeof run.updatedAt === 'number'
+          ? run.updatedAt
+          : 0
+
+      return {
+        runId: run.runId,
+        status,
+        updatedAt,
+      }
+    })
+    .filter((run): run is ReceiptRunStatusSnapshot => run != null)
+    .sort(
+      (left, right) =>
+        right.updatedAt - left.updatedAt || right.runId.localeCompare(left.runId),
+    )
+}
+
+function formatReceiptRunLabel(runId: string | undefined): string | undefined {
+  if (!runId) return undefined
+  const normalized = runId.trim()
+  if (!normalized) return undefined
+  return `run ${normalized.slice(-6)}`
+}
+
+function buildReceiptRuntimeStatusLine(input: {
+  readonly transportStatus: ReturnType<typeof useAIChat<ChatUIMessage>>['status']
+  readonly hasRuntimeError: boolean
+  readonly threadGenerationStatus?: string
+  readonly receiptGenerationStatus?: string
+  readonly latestRunId?: string
+  readonly receiptRuns: readonly ReceiptRunStatusSnapshot[]
+}): ChatRuntimeStatusLine | undefined {
+  const activeRun =
+    input.receiptRuns.find((run) => run.runId === input.latestRunId) ??
+    input.receiptRuns[0]
+  const latestRunLabel = formatReceiptRunLabel(
+    activeRun?.runId ?? input.latestRunId,
+  )
+  const isTransportActive =
+    input.transportStatus === 'submitted' || input.transportStatus === 'streaming'
+  const isGenerating =
+    input.threadGenerationStatus === 'pending' ||
+    input.threadGenerationStatus === 'generation' ||
+    input.receiptGenerationStatus === 'pending' ||
+    input.receiptGenerationStatus === 'generation'
+
+  if (
+    input.hasRuntimeError ||
+    input.threadGenerationStatus === 'failed' ||
+    input.receiptGenerationStatus === 'failed' ||
+    activeRun?.status === 'failed'
+  ) {
+    return {
+      text: latestRunLabel
+        ? `Receipt failed during ${latestRunLabel}.`
+        : 'Receipt failed before the response completed.',
+      tone: 'error',
+    }
+  }
+
+  if (input.transportStatus === 'submitted' && !input.latestRunId && !isGenerating) {
+    return {
+      text: 'Sending your message to Receipt...',
+      tone: 'muted',
+    }
+  }
+
+  if (isGenerating) {
+    if (
+      input.receiptGenerationStatus === 'pending' &&
+      !latestRunLabel &&
+      activeRun?.status !== 'completed'
+    ) {
+      return {
+        text: 'Receipt queued the run and is waiting to start.',
+        tone: 'muted',
+      }
+    }
+
+    if (activeRun?.status === 'completed') {
+      return {
+        text: 'Receipt finished execution and is syncing the response.',
+        tone: 'muted',
+      }
+    }
+
+    return {
+      text: latestRunLabel
+        ? `Receipt is executing ${latestRunLabel}.`
+        : 'Receipt is starting the run.',
+      tone: 'muted',
+    }
+  }
+
+  if (isTransportActive) {
+    return {
+      text: latestRunLabel
+        ? `Receipt is returning ${latestRunLabel} to the chat.`
+        : 'Receipt is returning the response to the chat.',
+      tone: 'muted',
+    }
+  }
+
+  return undefined
 }
 
 /**
@@ -603,6 +745,12 @@ export function ChatProvider({
     }),
     CACHE_CHAT_NAV,
   )
+  const [receiptChatContextRow] = useQuery(
+    queries.receipt.chatContextByChatId({
+      chatId: activeThreadId ?? '__inactive_chat__',
+    }),
+    CACHE_CHAT_NAV,
+  )
   const scopedThreadId =
     threadRow?.threadId && threadRow.threadId === activeThreadId
       ? activeThreadId
@@ -746,6 +894,10 @@ export function ChatProvider({
   const latestAssistantUsage = useMemo(
     () => buildLatestAssistantUsage(canonicalStoredMessages),
     [canonicalStoredMessages],
+  )
+  const receiptRuns = useMemo(
+    () => parseReceiptRunSnapshots(receiptChatContextRow?.contextJson),
+    [receiptChatContextRow?.contextJson],
   )
   const { branchCost, showBranchCost } = useMemo(
     () => buildBranchCost(canonicalStoredMessages),
@@ -1122,6 +1274,39 @@ export function ChatProvider({
       : threadRow
   regenerateRef.current = regenerate
   setMessagesRef.current = setMessages
+
+  const runtimeStatusLine = useMemo(
+    () =>
+      buildReceiptRuntimeStatusLine({
+        transportStatus: status,
+        hasRuntimeError: Boolean(localError ?? error),
+        threadGenerationStatus:
+          threadRow?.threadId === activeThreadId
+            ? threadRow?.generationStatus
+            : undefined,
+        receiptGenerationStatus:
+          receiptChatContextRow?.chatId === activeThreadId
+            ? receiptChatContextRow?.generationStatus
+            : undefined,
+        latestRunId:
+          receiptChatContextRow?.chatId === activeThreadId
+            ? receiptChatContextRow?.latestRunId ?? undefined
+            : undefined,
+        receiptRuns,
+      }),
+    [
+      status,
+      localError,
+      error,
+      threadRow?.threadId,
+      threadRow?.generationStatus,
+      activeThreadId,
+      receiptChatContextRow?.chatId,
+      receiptChatContextRow?.generationStatus,
+      receiptChatContextRow?.latestRunId,
+      receiptRuns,
+    ],
+  )
 
   useEffect(() => {
     setClientChatScope({
@@ -2241,6 +2426,7 @@ export function ChatProvider({
       latestAssistantUsage,
       branchCost,
       showBranchCost,
+      runtimeStatusLine,
     }),
     [
       messages,
@@ -2251,6 +2437,7 @@ export function ChatProvider({
       latestAssistantUsage,
       branchCost,
       showBranchCost,
+      runtimeStatusLine,
     ],
   )
 

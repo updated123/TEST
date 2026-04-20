@@ -133,6 +133,7 @@
   "auth_error_unexpected": "Ocurrió un error inesperado. Por favor intenta de nuevo.",
   "auth_error_email_not_verified": "Tu correo aún no está verificado. Ingresa el código que te acabamos de enviar.",
   "auth_error_verify_first": "Primero necesitas crear tu cuenta o volver a iniciar sesión para verificar tu correo.",
+  "auth_error_local_unverified_stale_account": "Este correo pertenece a una cuenta creada cuando la verificación por correo era obligatoria, pero tu entorno actual omite ese paso. Desde la raíz del repositorio ejecuta `bun run web:db:reset` y vuelve a registrarte. O bien configura START_ALL_USE_SIGNUP_EMAIL_OTP=1 (con start:all) o VITE_REQUIRE_SIGNUP_EMAIL_OTP=1 (en dev), reinicia y completa la verificación.",
   "auth_invitation_tied_to_email": "Esta invitación está vinculada a esta dirección de correo.",
   "auth_invitation_use_invited_email": "Usa la dirección de correo que recibió la invitación para continuar.",
   "auth_invitation_loading": "Cargando…",

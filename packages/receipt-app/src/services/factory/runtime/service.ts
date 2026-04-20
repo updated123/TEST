@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 
 import { createLocalDurableBackend, type DurableActivityController, type DurableBackend } from "@receipt/durable";
 import { sqliteBranchStore, sqliteReceiptStore } from "../../../adapters/sqlite";

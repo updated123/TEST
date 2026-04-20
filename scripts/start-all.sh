@@ -9,11 +9,17 @@ RUN_DIR="${LOG_ROOT}/${RUN_ID}"
 WEB_PORT="${START_ALL_WEB_PORT:-3000}"
 ZERO_CACHE_PORT="${START_ALL_ZERO_CACHE_PORT:-4848}"
 RECEIPT_PORT="${START_ALL_RECEIPT_PORT:-8787}"
+# Printed URLs and HTTP probes should use localhost so Better Auth cookies match
+# BETTER_AUTH_URL=http://localhost:3000 from local env files.
+PUBLIC_HTTP_HOST="${START_ALL_PUBLIC_HTTP_HOST:-localhost}"
 
 START_POSTGRES="${START_ALL_POSTGRES:-1}"
 START_MARKDOWN_WORKER="${START_ALL_MARKDOWN_WORKER:-0}"
 BUILD_WEB="${START_ALL_BUILD_WEB:-1}"
 WAIT_TIMEOUT_SECONDS="${START_ALL_WAIT_TIMEOUT_SECONDS:-120}"
+# The production bundle used by start:all should mirror local dev defaults and
+# skip signup email OTP unless an operator explicitly opts back in.
+START_ALL_USE_SIGNUP_EMAIL_OTP="${START_ALL_USE_SIGNUP_EMAIL_OTP:-0}"
 
 declare -a CHILD_PIDS=()
 declare -a CHILD_NAMES=()
@@ -40,11 +46,19 @@ pid_command() {
   ps -o command= -p "${pid}" 2>/dev/null || true
 }
 
+process_cwd() {
+  local pid="$1"
+  lsof -a -p "${pid}" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1
+}
+
 is_repo_owned_process() {
   local pid="$1"
   local command
+  local cwd
   command="$(pid_command "${pid}")"
-  [[ -n "${command}" && "${command}" == *"${ROOT_DIR}"* ]]
+  cwd="$(process_cwd "${pid}")"
+  [[ -n "${command}" && "${command}" == *"${ROOT_DIR}"* ]] ||
+    [[ -n "${cwd}" && "${cwd}" == "${ROOT_DIR}"* ]]
 }
 
 listeners_on_port() {
@@ -280,6 +294,9 @@ prepare_web_runtime() {
   log "build" "Building Receipt web runtime"
   (
     cd "${ROOT_DIR}/apps/start"
+    if [[ "${START_ALL_USE_SIGNUP_EMAIL_OTP}" != "1" ]]; then
+      export VITE_DISABLE_EMAIL_VERIFICATION_OTP=1
+    fi
     bun run build
   ) >"${RUN_DIR}/receipt-web-build.log" 2>&1
 }
@@ -364,16 +381,16 @@ cleanup() {
 }
 
 wait_for_stack() {
-  wait_for_http "Receipt" "http://127.0.0.1:${RECEIPT_PORT}/healthz" "${WAIT_TIMEOUT_SECONDS}"
-  wait_for_http "Zero cache" "http://127.0.0.1:${ZERO_CACHE_PORT}/" "${WAIT_TIMEOUT_SECONDS}"
-  wait_for_http "Receipt web" "http://127.0.0.1:${WEB_PORT}/health" "${WAIT_TIMEOUT_SECONDS}"
+  wait_for_http "Receipt" "http://${PUBLIC_HTTP_HOST}:${RECEIPT_PORT}/healthz" "${WAIT_TIMEOUT_SECONDS}"
+  wait_for_http "Zero cache" "http://${PUBLIC_HTTP_HOST}:${ZERO_CACHE_PORT}/" "${WAIT_TIMEOUT_SECONDS}"
+  wait_for_http "Receipt web" "http://${PUBLIC_HTTP_HOST}:${WEB_PORT}/health" "${WAIT_TIMEOUT_SECONDS}"
 }
 
 print_summary() {
   log "ready" "Local stack is up"
-  printf 'receipt-web: http://127.0.0.1:%s\n' "${WEB_PORT}"
-  printf 'receipt-zero-cache: http://127.0.0.1:%s\n' "${ZERO_CACHE_PORT}"
-  printf 'receipt: http://127.0.0.1:%s\n' "${RECEIPT_PORT}"
+  printf 'receipt-web: http://%s:%s\n' "${PUBLIC_HTTP_HOST}" "${WEB_PORT}"
+  printf 'receipt-zero-cache: http://%s:%s\n' "${PUBLIC_HTTP_HOST}" "${ZERO_CACHE_PORT}"
+  printf 'receipt: http://%s:%s\n' "${PUBLIC_HTTP_HOST}" "${RECEIPT_PORT}"
   printf 'logs: %s\n' "${RUN_DIR}"
   if [[ "${START_MARKDOWN_WORKER}" == "1" ]]; then
     printf 'markdown-worker: started (see %s/markdown-worker.log)\n' "${RUN_DIR}"

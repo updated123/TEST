@@ -51,7 +51,10 @@ import {
   verifySelfHostedSignupSecret,
 } from '@/lib/backend/self-host/instance-settings.service'
 import { APIError, createAuthMiddleware } from 'better-auth/api'
-import { isSelfHosted } from '@/utils/app-feature-flags'
+import {
+  isEmailVerificationOtpDisabled,
+  isSelfHosted,
+} from '@/utils/app-feature-flags'
 
 async function syncWorkspaceSubscription(input: {
   subscription: BetterAuthStripeSubscription
@@ -73,6 +76,8 @@ async function markWorkspaceSubscriptionCanceled(input: {
 
 const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim()
 const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim()
+const shouldSendSignupEmailOtp =
+  !isSelfHosted && !isEmailVerificationOtpDisabled
 
 function requireEnv(name: string): string {
   const value = process.env[name]?.trim()
@@ -471,7 +476,8 @@ export const auth = betterAuth({
     enabled: true,
     minPasswordLength: 8,
     maxPasswordLength: 128,
-    requireEmailVerification: !isSelfHosted,
+    requireEmailVerification:
+      !isSelfHosted && !isEmailVerificationOtpDisabled,
     revokeSessionsOnPasswordReset: true,
   },
   ...(!isSelfHosted && googleClientId && googleClientSecret
@@ -489,7 +495,12 @@ export const auth = betterAuth({
       ? [
           emailOTP({
             overrideDefaultEmailVerification: true,
-            sendVerificationOnSignUp: true,
+            /**
+             * Better Auth sends signup OTPs independently from
+             * `requireEmailVerification`, so local environments that skip email
+             * verification must disable the signup send explicitly as well.
+             */
+            sendVerificationOnSignUp: shouldSendSignupEmailOtp,
             otpLength: 6,
             expiresIn: 5 * 60,
             allowedAttempts: 5,
@@ -516,7 +527,8 @@ export const auth = betterAuth({
       organizationLimit: 10,
       membershipLimit: async (_user, organization): Promise<number> =>
         getOrganizationSeatLimit(organization.id),
-      requireEmailVerificationOnInvitation: !isSelfHosted,
+      requireEmailVerificationOnInvitation:
+        !isSelfHosted && !isEmailVerificationOtpDisabled,
       organizationHooks: {
         afterCreateOrganization: async ({ organization, user }) => {
           await ensureOrganizationBillingBaseline(organization.id)

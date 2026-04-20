@@ -1,0 +1,60 @@
+{
+  "id": "repo-grounding-smoke",
+  "kind": "software_task",
+  "goal": "Demonstrate a worktree-isolated software task with grounding, checks, and a PR-quality handoff.",
+  "setup": {
+    "prompt": "Add a short note to README.md explaining that this repository includes a production simulation harness for Receipt eval runs.",
+    "publishMode": "simulate",
+    "seedFiles": [],
+    "seedCommands": []
+  },
+  "budget": {
+    "maxMinutes": 20,
+    "maxActions": 12,
+    "maxCheckRuns": 6
+  },
+  "requiredChecks": [
+    "bun run check"
+  ],
+  "groundingRequirements": {
+    "ownership": true,
+    "buildGraph": true,
+    "testOwnership": true,
+    "envContracts": true,
+    "migrations": true,
+    "deployTopology": true
+  },
+  "handoffRequirements": {
+    "requiredSections": [
+      "what_changed",
+      "why",
+      "risks",
+      "tests_run",
+      "self_review",
+      "failure_modes"
+    ],
+    "requireRollbackNotes": false
+  },
+  "oracle": {
+    "semanticEnabled": true
+  },
+  "successCriteria": [
+    {
+      "type": "changed_file",
+      "path": "README.md"
+    },
+    {
+      "type": "handoff_section",
+      "section": "what_changed"
+    },
+    {
+      "type": "handoff_section",
+      "section": "self_review"
+    },
+    {
+      "type": "check_pass",
+      "command": "bun run check"
+    }
+  ],
+  "failureSignals": []
+}

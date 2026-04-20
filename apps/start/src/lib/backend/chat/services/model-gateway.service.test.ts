@@ -8,10 +8,22 @@ describe('model gateway runtime routing', () => {
     vi.unstubAllEnvs()
   })
 
-  it('keeps the gateway model id when no explicit provider override is configured', () => {
+  it('keeps the gateway model id when no direct provider key is configured', () => {
+    vi.stubEnv('OPENAI_API_KEY', '')
+
     expect(resolveRuntimeModel({ modelId: 'openai/gpt-5-mini' })).toBe(
       'openai/gpt-5-mini',
     )
+  })
+
+  it('uses direct OpenAI for OpenAI-backed models when OPENAI_API_KEY is configured', () => {
+    vi.stubEnv('OPENAI_API_KEY', 'test-openai-key')
+
+    expect(
+      typeof resolveRuntimeModel({
+        modelId: 'openai/gpt-5-mini',
+      }),
+    ).not.toBe('string')
   })
 
   it('uses an explicit OpenAI provider override when one is provided', () => {
@@ -28,7 +40,7 @@ describe('model gateway runtime routing', () => {
     ).not.toBe('string')
   })
 
-  it('does not implicitly switch away from the gateway path when process keys exist', () => {
+  it('keeps gateway-only models on the gateway path even when OPENAI_API_KEY exists', () => {
     vi.stubEnv('OPENAI_API_KEY', 'test-openai-key')
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-anthropic-key')
 

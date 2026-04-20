@@ -7,7 +7,10 @@ import { m } from '@/paraglide/messages.js'
 import { authClient } from '@/lib/frontend/auth/auth-client'
 import { getInvitationEmailForAuth } from '@/lib/frontend/auth/invitation.functions'
 import { useAppAuth } from '@/lib/frontend/auth/use-auth'
-import { isSelfHosted } from '@/utils/app-feature-flags'
+import {
+  isEmailVerificationOtpDisabled,
+  isSelfHosted,
+} from '@/utils/app-feature-flags'
 import {
   getAbsoluteAppURL,
   getDefaultAuthDisplayName,
@@ -359,6 +362,11 @@ export function useSignInPageLogic(
 
       if (result.error) {
         if (!isSelfHosted && result.error.status === 403) {
+          if (isEmailVerificationOtpDisabled) {
+            setError(m.auth_error_local_unverified_stale_account())
+            return
+          }
+
           const otpResult = await authClient.emailOtp.sendVerificationOtp({
             email: normalizedEmail,
             type: 'email-verification',
@@ -400,6 +408,7 @@ export function useSignInPageLogic(
     [
       attemptCredentialSignIn,
       finalizeAuthenticatedNavigation,
+      isEmailVerificationOtpDisabled,
       navigate,
       openEmailVerificationStep,
       openMfaVerificationStep,
@@ -431,7 +440,7 @@ export function useSignInPageLogic(
         return
       }
 
-      if (!isSelfHosted) {
+      if (!isSelfHosted && !isEmailVerificationOtpDisabled) {
         openEmailVerificationStep(normalizedEmail, password, '')
         return
       }
@@ -441,7 +450,12 @@ export function useSignInPageLogic(
         setIsLoading(false)
       }
     },
-    [finalizeAuthenticatedNavigation, openEmailVerificationStep, validateInvitationEmail],
+    [
+      finalizeAuthenticatedNavigation,
+      isEmailVerificationOtpDisabled,
+      openEmailVerificationStep,
+      validateInvitationEmail,
+    ],
   )
 
   const handleAuthSubmit = useCallback(

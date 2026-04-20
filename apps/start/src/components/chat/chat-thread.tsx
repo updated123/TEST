@@ -136,6 +136,7 @@ export function ChatThread() {
     activeThreadId,
     hasHydratedActiveThread,
     branchSelectorsByAnchorMessageId,
+    runtimeStatusLine,
   } = useChatMessages()
   const {
     regenerateMessage,
@@ -335,6 +336,21 @@ export function ChatThread() {
              */}
             <div aria-hidden className="h-8" />
           </div>
+        </div>
+      )}
+      {runtimeStatusLine && (
+        <div className="mx-auto w-full max-w-2xl px-1 py-2">
+          <p
+            aria-live="polite"
+            aria-atomic="true"
+            className={
+              runtimeStatusLine.tone === 'error'
+                ? 'text-xs text-destructive'
+                : 'text-xs text-muted-foreground'
+            }
+          >
+            {runtimeStatusLine.text}
+          </p>
         </div>
       )}
       <div ref={contentEndRef} aria-hidden style={{ height: 0 }} />

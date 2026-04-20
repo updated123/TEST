@@ -53,6 +53,7 @@ export const receiptQueryDefinitions = {
       const scoped = getOrgContext(ctx)
       let q = zql.receiptChatContextProjection
         .where('chatId', args.chatId)
+        .where('profileId', 'app-chat')
         .where('userId', ctx.userID)
 
       if (scoped?.organizationId) {

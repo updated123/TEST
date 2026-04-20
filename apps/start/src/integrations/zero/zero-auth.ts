@@ -19,6 +19,16 @@ export function resolveZeroAuthSnapshot(input: {
   const organizationId = input.activeOrganizationId?.trim()
 
   if (userId) {
+    /**
+     * Signed-in cloud users are expected to operate inside an active
+     * organization. Returning a personal-scope snapshot here would boot Zero
+     * against the wrong viewer context and hide org-scoped Receipt data until a
+     * later refresh repairs the session.
+     */
+    if (!input.isAnonymous && !organizationId) {
+      return { ready: false }
+    }
+
     const context: ZeroContext = organizationId
       ? { userID: userId, organizationId, isAnonymous: input.isAnonymous }
       : { userID: userId, isAnonymous: input.isAnonymous }

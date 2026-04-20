@@ -39,7 +39,9 @@ export function resolveRuntimeModel(input: {
   readonly providerApiKeyOverride?: ProviderApiKeyOverride
 }) {
   const { modelId, providerApiKeyOverride } = input
-  if (!providerApiKeyOverride) return modelId
+  if (!providerApiKeyOverride) {
+    return resolveDefaultRuntimeModel(modelId)
+  }
   const providerRoute = getCatalogModelProviderRoute({
     modelId,
     providerId: providerApiKeyOverride.providerId,
@@ -57,6 +59,40 @@ export function resolveRuntimeModel(input: {
 
   const anthropic = createAnthropic({ apiKey: providerApiKeyOverride.apiKey })
   return anthropic(providerRoute.modelId)
+}
+
+function resolveProcessOpenAIApiKey(): string | null {
+  const apiKey = process.env.OPENAI_API_KEY?.trim()
+  return apiKey ? apiKey : null
+}
+
+/**
+ * OpenAI-backed models can run through two different paths in this app:
+ * - gateway string IDs, which route through the shared AI Gateway provider
+ * - direct OpenAI provider instances, which authenticate with OPENAI_API_KEY
+ *
+ * Prefer the direct provider when an explicit process-level OpenAI key is
+ * available and no organization-scoped BYOK override was requested. This keeps
+ * local development and self-managed deployments working even when no gateway
+ * credential is configured, while preserving gateway fallback for every other
+ * catalog model.
+ */
+export function resolveDefaultRuntimeModel(modelId: string) {
+  const processOpenAIApiKey = resolveProcessOpenAIApiKey()
+  if (!processOpenAIApiKey) {
+    return modelId
+  }
+
+  const openaiRoute = getCatalogModelProviderRoute({
+    modelId,
+    providerId: 'openai',
+  })
+  if (!openaiRoute) {
+    return modelId
+  }
+
+  const openai = createOpenAI({ apiKey: processOpenAIApiKey })
+  return openai(openaiRoute.modelId)
 }
 
 /** Minimal stream contract consumed by chat orchestration. */

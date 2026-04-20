@@ -131,6 +131,8 @@ This starts:
 
 Access the app at: `http://localhost:3000`
 
+In **cloud** mode (default), **sign-up email OTP is skipped** while you use `bun run dev`, so you do not need Resend for a new account. To exercise the OTP UI locally, set `VITE_REQUIRE_SIGNUP_EMAIL_OTP=1` in `apps/start/.env.local` and restart the dev server. For `bun run start:all`, the web app is a production build: the supervisor now exports `VITE_DISABLE_EMAIL_VERIFICATION_OTP=1` by default unless you opt back in with `START_ALL_USE_SIGNUP_EMAIL_OTP=1`.
+
 ### Available Scripts
 
 From repository root:
