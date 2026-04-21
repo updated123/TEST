@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite'
+import { fileURLToPath } from 'node:url'
 import { nitro } from 'nitro/vite'
 import { devtools } from '@tanstack/devtools-vite'
 import { paraglideVitePlugin } from '@inlang/paraglide-js'
@@ -19,6 +20,14 @@ const config = defineConfig(({ command }) => {
      */
     envPrefix: ['VITE_', 'ENABLE_'],
     resolve: {
+      alias: {
+        // Mermaid imports `dayjs` as an ESM default. The package's main entry is
+        // a UMD file, which Vite may serve directly in dev and then reject as
+        // missing a default export when Streamdown loads Mermaid lazily.
+        dayjs: fileURLToPath(
+          new URL('../../node_modules/dayjs/esm/index.js', import.meta.url),
+        ),
+      },
       dedupe: [
         '@rocicorp/zero',
         '@rocicorp/zero/react',

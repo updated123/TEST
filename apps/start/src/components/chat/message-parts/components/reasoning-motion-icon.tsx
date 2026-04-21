@@ -48,27 +48,8 @@ export const ReasoningMotionIcon = memo(function ReasoningMotionIcon({
             width={size}
             height={size}
           >
-            <motion.path
+            <path
               d={circleA}
-              animate={
-                isAnimating
-                  ? {
-                      d: [circleA, infinity, circleB, infinity, circleA],
-                    }
-                  : undefined
-              }
-              transition={
-                isAnimating
-                  ? {
-                      d: {
-                        duration: 6,
-                        ease: 'easeInOut',
-                        repeat: Infinity,
-                        times: [0, 0.25, 0.5, 0.75, 1.0],
-                      },
-                    }
-                  : undefined
-              }
               fill="none"
               stroke="white"
               strokeWidth={1.5}
@@ -98,23 +79,50 @@ export const ReasoningMotionIcon = memo(function ReasoningMotionIcon({
           animate={
             isAnimating
               ? {
-                  d: [circleA, infinity, circleB, infinity, circleA],
+                  opacity: [0.7, 1, 0.7],
+                  pathLength: [0.35, 1, 0.35],
                 }
               : undefined
           }
           transition={
             isAnimating
               ? {
-                  d: {
-                    duration: 6,
-                    ease: 'easeInOut',
-                    repeat: Infinity,
-                    times: [0, 0.25, 0.5, 0.75, 1.0],
-                  },
+                  duration: 2.4,
+                  ease: 'easeInOut',
+                  repeat: Infinity,
                 }
               : undefined
           }
         />
+        {isAnimating ? (
+          <motion.path
+            d={infinity}
+            animate={{
+              opacity: [0, 0.65, 0],
+              pathLength: [0.2, 1, 0.2],
+            }}
+            transition={{
+              duration: 2.4,
+              ease: 'easeInOut',
+              repeat: Infinity,
+            }}
+          />
+        ) : null}
+        {isAnimating ? (
+          <motion.path
+            d={circleB}
+            animate={{
+              opacity: [0, 0.4, 0],
+              pathLength: [0.35, 1, 0.35],
+            }}
+            transition={{
+              duration: 2.4,
+              ease: 'easeInOut',
+              repeat: Infinity,
+              delay: 0.6,
+            }}
+          />
+        ) : null}
       </motion.svg>
       {isAnimating && shimmerClassName ? (
         <div
