@@ -94,6 +94,7 @@ export const TableBlockContainer = forwardRef<
   return (
     <div
       ref={ref}
+      data-streamdown="table-wrapper"
       className={cn(
         "group relative w-full overflow-visible rounded-lg border border-border-base/80 bg-surface-overlay text-foreground-strong",
         className
@@ -123,15 +124,16 @@ export const TableBlockTable = ({
     <div className="relative overflow-auto">
       <table
         ref={tableRef}
+        data-streamdown="table"
         className={cn(
-          "w-full border-separate border-spacing-0 overflow-hidden rounded-md text-start text-sm",
+          "w-full min-w-max border-separate border-spacing-0 overflow-hidden rounded-md text-start text-sm",
           "[&_thead_th:first-child]:rounded-tl-md [&_thead_th:last-child]:rounded-tr-md",
           hasFooter
             ? "[&_tbody_tr:last-child_td]:rounded-none"
             : "[&_tbody_tr:last-child_td:first-child]:rounded-bl-md [&_tbody_tr:last-child_td:last-child]:rounded-br-md",
           "[&_tbody_tr:nth-child(even)]:bg-surface-base/60",
-          "[&_td]:border-border-base/60 [&_td]:border-b [&_td]:px-4 [&_td]:py-3 [&_td]:align-top [&_td]:text-foreground-primary",
-          "[&_th]:border-border-base/70 [&_th]:border-b [&_th]:bg-surface-strong/85 [&_th]:px-4 [&_th]:py-3 [&_th]:font-semibold [&_th]:text-foreground-strong",
+          "[&_td]:whitespace-nowrap [&_td]:border-border-base/60 [&_td]:border-b [&_td]:px-4 [&_td]:py-3 [&_td]:align-top [&_td]:text-foreground-primary",
+          "[&_th]:whitespace-nowrap [&_th]:border-border-base/70 [&_th]:border-b [&_th]:bg-surface-strong/85 [&_th]:px-4 [&_th]:py-3 [&_th]:font-semibold [&_th]:text-foreground-strong",
           "[&_tfoot_td]:border-t [&_tfoot_td]:border-border-base/80 [&_tfoot_td]:bg-surface-strong/85 [&_tfoot_td]:py-1 [&_tfoot_td]:align-middle [&_tfoot_td:first-child]:rounded-bl-md [&_tfoot_td:last-child]:rounded-br-md",
           className
         )}

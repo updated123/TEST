@@ -18,6 +18,36 @@ const tail = (value: string | undefined, max = 400): string | undefined => {
   return text.length <= max ? text : `…${text.slice(text.length - max)}`;
 };
 
+const normalizeGitPath = (value: string): string =>
+  value.split(path.sep).join("/");
+
+const isPathInManagedRoot = (filePath: string, repoRoot: string, managedRoot: string): boolean => {
+  const relativeManagedRoot = normalizeGitPath(path.relative(repoRoot, managedRoot));
+  if (
+    !relativeManagedRoot
+    || relativeManagedRoot === "."
+    || relativeManagedRoot.startsWith("..")
+    || path.isAbsolute(relativeManagedRoot)
+  ) {
+    return false;
+  }
+  const managedPrefix = `${relativeManagedRoot}/`;
+  const normalized = normalizeGitPath(filePath);
+  return normalized === relativeManagedRoot || normalized.startsWith(managedPrefix);
+};
+
+const filterManagedReceiptChanges = (
+  changedFiles: ReadonlyArray<string>,
+  repoRoot: string,
+  dataDir: string,
+  artifactRoot: string,
+): ReadonlyArray<string> => {
+  return changedFiles.filter((filePath) =>
+    !isPathInManagedRoot(filePath, repoRoot, dataDir)
+    && !isPathInManagedRoot(filePath, repoRoot, artifactRoot)
+  );
+};
+
 export const runFactoryCodexJob = async (input: {
   readonly dataDir: string;
   readonly repoRoot: string;
@@ -111,7 +141,14 @@ export const runFactoryCodexJob = async (input: {
   };
 
   let workspacePath = input.repoRoot;
-  let sandboxMode: CodexRunInput["sandboxMode"] = readOnly ? "read-only" : "workspace-write";
+  /**
+   * Direct probes are frequently used for machine-context inspection such as
+   * AWS CLI inventory. Codex's read-only/workspace-write sandboxes can block
+   * outbound network access, so keep the read-only contract in Receipt instead:
+   * pass a read-only mutation policy, snapshot repo dirtiness before/after, and
+   * let the executor bypass sandbox inference.
+   */
+  let sandboxMode: CodexRunInput["sandboxMode"] = readOnly ? undefined : "workspace-write";
   let mutationPolicy: NonNullable<CodexRunInput["mutationPolicy"]> = readOnly ? "read_only_probe" : "workspace_edit";
   let initialChangedFileSnapshot = readOnly
     ? await gitChangedFileSnapshots(workspacePath)
@@ -128,6 +165,7 @@ export const runFactoryCodexJob = async (input: {
     env,
     sandboxMode,
     mutationPolicy,
+    disableSandboxModeInference: readOnly,
   }, control);
 
   try {
@@ -136,13 +174,15 @@ export const runFactoryCodexJob = async (input: {
     await progressLoop;
     await emitProgress();
 
-    const [repoChangedFiles, finalChangedFileSnapshot] = await Promise.all([
+    const [rawRepoChangedFiles, finalChangedFileSnapshot] = await Promise.all([
       gitChangedFiles(input.repoRoot),
       readOnly ? gitChangedFileSnapshots(workspacePath) : Promise.resolve(undefined),
     ]);
-    const changedFiles = readOnly && initialChangedFileSnapshot && finalChangedFileSnapshot
+    const rawChangedFiles = readOnly && initialChangedFileSnapshot && finalChangedFileSnapshot
       ? diffGitChangedSnapshots(initialChangedFileSnapshot, finalChangedFileSnapshot)
-      : repoChangedFiles;
+      : rawRepoChangedFiles;
+    const changedFiles = filterManagedReceiptChanges(rawChangedFiles, input.repoRoot, input.dataDir, artifacts.root);
+    const repoChangedFiles = filterManagedReceiptChanges(rawRepoChangedFiles, input.repoRoot, input.dataDir, artifacts.root);
     if (readOnly && changedFiles.length > 0) {
       const evidenceBundle = await buildEvidenceBundle({
         objectiveId: typeof input.payload?.objectiveId === "string" ? input.payload.objectiveId : input.jobId,
@@ -245,16 +285,18 @@ export const runFactoryCodexJob = async (input: {
       throw err;
     }
 
-    const [lastMessage, stdoutTail, stderrTail, repoChangedFiles, finalChangedFileSnapshot] = await Promise.all([
+    const [lastMessage, stdoutTail, stderrTail, rawRepoChangedFiles, finalChangedFileSnapshot] = await Promise.all([
       readTextTail(artifacts.lastMessagePath, 400),
       readTextTail(artifacts.stdoutPath, 900),
       readTextTail(artifacts.stderrPath, 600),
       gitChangedFiles(input.repoRoot),
       readOnly ? gitChangedFileSnapshots(workspacePath) : Promise.resolve(undefined),
     ]);
-    const changedFiles = readOnly && initialChangedFileSnapshot && finalChangedFileSnapshot
+    const rawChangedFiles = readOnly && initialChangedFileSnapshot && finalChangedFileSnapshot
       ? diffGitChangedSnapshots(initialChangedFileSnapshot, finalChangedFileSnapshot)
-      : repoChangedFiles;
+      : rawRepoChangedFiles;
+    const changedFiles = filterManagedReceiptChanges(rawChangedFiles, input.repoRoot, input.dataDir, artifacts.root);
+    const repoChangedFiles = filterManagedReceiptChanges(rawRepoChangedFiles, input.repoRoot, input.dataDir, artifacts.root);
     const rawMessage = err instanceof Error ? err.message : String(err);
     const message = readOnly && (changedFiles.length > 0 || looksLikeReadOnlyMutationFailure(rawMessage))
       ? DIRECT_CODEX_MUTATION_MESSAGE

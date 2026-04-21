@@ -8,7 +8,7 @@
   "scripts": {
     "i18n:compile": "paraglide-js compile --project ./project.inlang --outdir ./src/paraglide",
     "predev": "bun run i18n:compile",
-    "dev": "bun --bun vite dev --port 3000",
+    "dev": "bash scripts/dev-with-receipt.sh",
     "prebuild": "bun run i18n:compile",
     "build": "bun --bun vite build",
     "start": "bun run .output/server/index.mjs",

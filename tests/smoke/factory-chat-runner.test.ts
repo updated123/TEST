@@ -5298,6 +5298,7 @@ test("factory chat runner: direct codex probes run read-only and materialize a p
         captured.push({
           sandboxMode: execInput.sandboxMode,
           mutationPolicy: execInput.mutationPolicy,
+          disableSandboxModeInference: execInput.disableSandboxModeInference,
           prompt: execInput.prompt,
         });
         await fs.writeFile(execInput.lastMessagePath, "Read-only inspection complete.", "utf-8");
@@ -5318,8 +5319,9 @@ test("factory chat runner: direct codex probes run read-only and materialize a p
   expect(result.status).toBe("completed");
   expect(result.readOnly).toBe(true);
   expect(result.tokensUsed).toBe(4321);
-  expect(captured[0]?.sandboxMode).toBe("read-only");
+  expect(captured[0]?.sandboxMode).toBeUndefined();
   expect(captured[0]?.mutationPolicy).toBe("read_only_probe");
+  expect(captured[0]?.disableSandboxModeInference).toBe(true);
   expect(String(captured[0]?.prompt ?? "")).toContain("READ ONLY");
   await expect(fs.readFile(path.join(dataDir, "factory-chat", "codex", "job_direct_packet", "manifest.json"), "utf-8")).resolves.toContain("factory.codex.probe");
   await expect(fs.readFile(path.join(dataDir, "factory-chat", "codex", "job_direct_packet", "result.json"), "utf-8")).resolves.toContain("\"readOnly\": true");
@@ -5504,6 +5506,7 @@ test("factory chat runner: direct codex probes fail immediately when sandbox sta
           workspacePath: execInput.workspacePath,
           sandboxMode: execInput.sandboxMode,
           mutationPolicy: execInput.mutationPolicy,
+          disableSandboxModeInference: execInput.disableSandboxModeInference,
         });
         await fs.writeFile(execInput.stderrPath, "bwrap: Unknown option --argv0\n", "utf-8");
         throw new Error("bwrap: Unknown option --argv0");
@@ -5513,7 +5516,8 @@ test("factory chat runner: direct codex probes fail immediately when sandbox sta
 
   expect(captured).toHaveLength(1);
   expect(captured[0]?.workspacePath).toBe(repoRoot);
-  expect(captured[0]?.sandboxMode).toBe("read-only");
+  expect(captured[0]?.sandboxMode).toBeUndefined();
+  expect(captured[0]?.disableSandboxModeInference).toBe(true);
   await expect(fs.readFile(path.join(dataDir, "factory-chat", "codex", "job_direct_fallback", "result.json"), "utf-8")).resolves.toContain("\"status\": \"failed\"");
   await expect(fs.readFile(path.join(repoRoot, "README.md"), "utf-8")).resolves.toBe("# demo\n");
 });

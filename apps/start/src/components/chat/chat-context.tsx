@@ -14,7 +14,7 @@ import {
 import type { ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useChat as useAIChat } from '@ai-sdk/react'
-import type { LanguageModelUsage, UIMessage  } from 'ai'
+import type { DataUIPart, LanguageModelUsage, UIMessage  } from 'ai'
 import { useQuery, useZero  } from '@rocicorp/zero/react'
 import { DefaultChatTransport } from 'ai'
 import { flushSync } from 'react-dom'
@@ -89,7 +89,21 @@ import {
 } from '@/lib/shared/chat-branching/branch-resolver'
 import { buildLatestAssistantUsage } from './token-usage'
 
-type ChatUIMessage = UIMessage<ChatMessageMetadata>
+type ReceiptProgressData = {
+  readonly text: string
+  readonly tone?: 'muted' | 'error'
+  readonly jobId?: string
+  readonly status?: string
+  readonly updatedAt?: number
+}
+
+type ChatDataParts = {
+  readonly 'receipt-progress': ReceiptProgressData
+}
+
+type ChatUIMessage = UIMessage<ChatMessageMetadata, ChatDataParts>
+
+type ReceiptProgressPart = DataUIPart<ChatDataParts>
 
 type ChatModelOption = {
   readonly id: string
@@ -298,6 +312,7 @@ function buildReceiptRuntimeStatusLine(input: {
   readonly receiptGenerationStatus?: string
   readonly latestRunId?: string
   readonly receiptRuns: readonly ReceiptRunStatusSnapshot[]
+  readonly receiptProgressLine?: ChatRuntimeStatusLine
 }): ChatRuntimeStatusLine | undefined {
   const activeRun =
     input.receiptRuns.find((run) => run.runId === input.latestRunId) ??
@@ -312,6 +327,10 @@ function buildReceiptRuntimeStatusLine(input: {
     input.threadGenerationStatus === 'generation' ||
     input.receiptGenerationStatus === 'pending' ||
     input.receiptGenerationStatus === 'generation'
+
+  if ((isTransportActive || isGenerating) && input.receiptProgressLine) {
+    return input.receiptProgressLine
+  }
 
   if (
     input.hasRuntimeError ||
@@ -371,6 +390,15 @@ function buildReceiptRuntimeStatusLine(input: {
   }
 
   return undefined
+}
+
+function isReceiptProgressPart(
+  dataPart: DataUIPart<ChatDataParts>,
+): dataPart is ReceiptProgressPart & {
+  readonly type: 'data-receipt-progress'
+  readonly data: ReceiptProgressData
+} {
+  return dataPart.type === 'data-receipt-progress'
 }
 
 /**
@@ -1229,6 +1257,8 @@ export function ChatProvider({
     [],
   )
 
+  const [receiptProgressLine, setReceiptProgressLine] =
+    useState<ChatRuntimeStatusLine | undefined>(undefined)
   const {
     messages,
     status,
@@ -1240,6 +1270,15 @@ export function ChatProvider({
   } = useAIChat<ChatUIMessage>({
     id: activeThreadId ? `chat-ui:${activeThreadId}` : 'chat-ui:composer',
     transport,
+    onData: (dataPart) => {
+      if (!isReceiptProgressPart(dataPart)) return
+      const text = dataPart.data.text.trim()
+      if (!text) return
+      setReceiptProgressLine({
+        text,
+        tone: dataPart.data.tone === 'error' ? 'error' : 'muted',
+      })
+    },
     onError: (chatError) => {
       setLocalError(chatError)
     },
@@ -1293,6 +1332,7 @@ export function ChatProvider({
             ? receiptChatContextRow?.latestRunId ?? undefined
             : undefined,
         receiptRuns,
+        receiptProgressLine,
       }),
     [
       status,
@@ -1305,6 +1345,7 @@ export function ChatProvider({
       receiptChatContextRow?.generationStatus,
       receiptChatContextRow?.latestRunId,
       receiptRuns,
+      receiptProgressLine,
     ],
   )
 
@@ -1329,6 +1370,10 @@ export function ChatProvider({
     selectedReasoningEffort,
     user?.id,
   ])
+
+  useEffect(() => {
+    setReceiptProgressLine(undefined)
+  }, [activeThreadId])
 
   useEffect(() => {
     if (!localError) return
@@ -1839,6 +1884,7 @@ export function ChatProvider({
         }
 
         pendingAttachmentsRef.current = attachments
+        setReceiptProgressLine(undefined)
         await sendAIMessageRef.current({ text })
         createIfMissingRef.current = false
         if (creatingThread) {

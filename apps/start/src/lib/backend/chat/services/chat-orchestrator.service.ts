@@ -693,12 +693,12 @@ export class ChatOrchestratorService extends ServiceMap.Service<
           let transportErrorHandled = false
           const defaultStreamFailureMessage =
             'The assistant response failed while streaming. Please retry.'
-          let streamMetrics:
-            | {
-                readonly totalUsage: Promise<LanguageModelUsage | undefined>
-                readonly providerMetadata: Promise<unknown>
-              }
-            | undefined
+          const streamMetrics: {
+            current?: {
+              readonly totalUsage: Promise<LanguageModelUsage | undefined>
+              readonly providerMetadata: Promise<unknown>
+            }
+          } = {}
 
           const cleanupActiveStream = () => {
             if (streamCleanedUp) return
@@ -897,8 +897,8 @@ export class ChatOrchestratorService extends ServiceMap.Service<
 
               const ok = assistantBuffer.text.length > 0
               const persistedGeneration = await Promise.all([
-                streamMetrics?.totalUsage ?? Promise.resolve(undefined),
-                streamMetrics?.providerMetadata ?? Promise.resolve(undefined),
+                streamMetrics.current?.totalUsage ?? Promise.resolve(undefined),
+                streamMetrics.current?.providerMetadata ?? Promise.resolve(undefined),
               ])
                 .then(([totalUsage, providerMetadata]) =>
                   buildPersistedGenerationAnalytics({
@@ -1093,7 +1093,7 @@ export class ChatOrchestratorService extends ServiceMap.Service<
             },
             abortSignal: streamAbortController.signal,
           })
-          streamMetrics = {
+          streamMetrics.current = {
             totalUsage: result.totalUsage,
             providerMetadata: result.providerMetadata,
           }

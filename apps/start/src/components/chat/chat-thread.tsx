@@ -125,6 +125,7 @@ function hasVisibleAssistantContent(message: UIMessage | undefined): boolean {
   return message.parts.some((part) => {
     if (part.type === 'text') return part.text.trim().length > 0
     if (isReasoningUIPart(part)) return part.text.trim().length > 0
+    if (part.type.startsWith('data-')) return false
     return true
   })
 }
@@ -323,13 +324,26 @@ export function ChatThread() {
         >
           <div className="flex w-full flex-col gap-3 overflow-hidden text-foreground-strong text-md leading-[21px]">
             <div className="w-full">
-              <div className="py-1">
+              <div className="flex items-center gap-2 py-1">
                 <ReasoningMotionIcon
                   isAnimating
                   size={36}
                   className="flex size-9 items-center justify-center"
                   aria-hidden="true"
                 />
+                {runtimeStatusLine && (
+                  <p
+                    aria-live="polite"
+                    aria-atomic="true"
+                    className={
+                      runtimeStatusLine.tone === 'error'
+                        ? 'text-xs text-destructive'
+                        : 'text-xs text-muted-foreground'
+                    }
+                  >
+                    {runtimeStatusLine.text}
+                  </p>
+                )}
               </div>
             </div>
             {/*
@@ -338,7 +352,7 @@ export function ChatThread() {
           </div>
         </div>
       )}
-      {runtimeStatusLine && (
+      {runtimeStatusLine && !showThinking && (
         <div className="mx-auto w-full max-w-2xl px-1 py-2">
           <p
             aria-live="polite"

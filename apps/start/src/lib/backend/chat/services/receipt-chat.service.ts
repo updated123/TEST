@@ -1,4 +1,6 @@
 import crypto from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import {
   createUIMessageStream,
   createUIMessageStreamResponse,
@@ -21,12 +23,34 @@ const DEFAULT_JOB_WAIT_TIMEOUT_MS = 30_000
 const MAX_JOB_WAIT_TIMEOUT_MS = 120_000
 const MAX_RECEIPT_CHAIN_HOPS = 8
 const MAX_RECEIPT_CHAIN_DURATION_MS = 5 * 60_000
+const AWS_CLI_TIMEOUT_MS = 30_000
+const AWS_CLI_MAX_BUFFER = 5 * 1024 * 1024
+const DEFAULT_AWS_REGION = 'us-east-1'
+const AWS_REGION_PATTERN =
+  /\b(?:af|ap|ca|cn|eu|il|me|mx|sa|us)-(?:central|east|north|northeast|northwest|south|southeast|southwest|west)-\d\b/i
+const AWS_PROFILE_PATTERN = /(?:--profile\s+|profile\s+)([A-Za-z0-9._-]+)/i
+
+const execFileAsync = promisify(execFile)
 
 type ReceiptChatResponse = {
   readonly response: Response
   readonly totalUsage: Promise<LanguageModelUsage | undefined>
   readonly providerMetadata: Promise<undefined>
 }
+
+type ReceiptProgressData = {
+  readonly text: string
+  readonly tone: 'muted' | 'error'
+  readonly jobId?: string
+  readonly status?: string
+  readonly updatedAt: number
+}
+
+type ReceiptChatDataParts = {
+  readonly 'receipt-progress': ReceiptProgressData
+}
+
+type ReceiptChatUIMessage = UIMessage<unknown, ReceiptChatDataParts>
 
 type ProviderApiKeyOverride = {
   readonly providerId: 'openai' | 'anthropic'
@@ -36,6 +60,12 @@ type ProviderApiKeyOverride = {
 type ReceiptJobResult = {
   readonly runId?: string
   readonly status?: string
+  readonly summary?: string
+  readonly message?: string
+  readonly note?: string
+  readonly lastMessage?: string
+  readonly stdoutTail?: string
+  readonly stderrTail?: string
   readonly finalResponse?: string
   readonly followUpJobId?: string
   readonly followUpRunId?: string
@@ -48,11 +78,201 @@ type ReceiptJob = {
   readonly lastError?: string
 }
 
+type AwsEc2RequestOptions = {
+  readonly region: string
+  readonly profile?: string
+}
+
+type AwsEc2InstanceRow = {
+  readonly InstanceId?: string | null
+  readonly Name?: string | null
+  readonly State?: string | null
+  readonly InstanceType?: string | null
+  readonly AZ?: string | null
+  readonly PrivateIp?: string | null
+  readonly PublicIp?: string | null
+  readonly LaunchTime?: string | null
+}
+
 const isTerminalJobStatus = (status: string | undefined): boolean =>
   status === 'completed' || status === 'failed' || status === 'canceled'
 
+const isContinuationNotice = (value: string | undefined): boolean =>
+  /\bcontinu(?:e|ing|ed)\s+automatically\b/i.test(value ?? '')
+
+const compactProgressLine = (
+  value: string | undefined,
+  max = 220,
+): string | undefined => {
+  const normalized = value
+    ?.replace(/\r/g, '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' ')
+    .trim()
+  if (!normalized) return undefined
+  return normalized.length <= max
+    ? normalized
+    : `${normalized.slice(0, Math.max(0, max - 1)).trimEnd()}…`
+}
+
+const summarizeReceiptJobProgress = (job: ReceiptJob): string | undefined => {
+  const detail = compactProgressLine(
+    job.result?.summary
+      ?? job.result?.message
+      ?? job.result?.note
+      ?? job.result?.lastMessage
+      ?? job.result?.stdoutTail
+      ?? job.result?.stderrTail,
+  )
+
+  if (job.status === 'queued') return `Receipt queued job ${job.id}.`
+  if (job.status === 'leased') {
+    return detail
+      ? `Receipt leased job ${job.id}: ${detail}`
+      : `Receipt leased job ${job.id}.`
+  }
+  if (job.status === 'running') {
+    return detail
+      ? `Receipt job ${job.id} is running: ${detail}`
+      : `Receipt job ${job.id} is running.`
+  }
+  if (job.status === 'failed') {
+    const failure = compactProgressLine(job.lastError ?? detail)
+    return failure
+      ? `Receipt job ${job.id} failed: ${failure}`
+      : `Receipt job ${job.id} failed.`
+  }
+  if (job.status === 'canceled') {
+    return detail
+      ? `Receipt job ${job.id} was canceled: ${detail}`
+      : `Receipt job ${job.id} was canceled.`
+  }
+  return detail
+}
+
+const receiptProgressTone = (job: ReceiptJob): ReceiptProgressData['tone'] =>
+  job.status === 'failed' || job.status === 'canceled' ? 'error' : 'muted'
+
 const resolveReceiptServerUrl = (): string =>
   process.env.RECEIPT_SERVER_URL?.trim() || DEFAULT_RECEIPT_SERVER_URL
+
+const shouldUseAwsEc2InventoryFastPath = (
+  userText: string | undefined,
+): boolean => {
+  const normalized = userText?.toLowerCase() ?? ''
+  if (!normalized.trim()) return false
+  return /\b(?:show|list|display|get|fetch|describe)\b/.test(normalized) &&
+    /\b(?:ec2|instances?)\b/.test(normalized)
+}
+
+const extractAwsRegion = (userText: string | undefined): string | undefined =>
+  userText?.match(AWS_REGION_PATTERN)?.[0]
+
+const extractAwsProfile = (userText: string | undefined): string | undefined =>
+  userText?.match(AWS_PROFILE_PATTERN)?.[1]
+
+const resolveAwsRequestOptions = async (
+  userText: string | undefined,
+): Promise<AwsEc2RequestOptions> => {
+  const explicitRegion = extractAwsRegion(userText)
+  const envRegion = process.env.AWS_REGION?.trim() ||
+    process.env.AWS_DEFAULT_REGION?.trim()
+  const profile = extractAwsProfile(userText)
+
+  if (explicitRegion || envRegion) {
+    return {
+      region: explicitRegion ?? envRegion ?? DEFAULT_AWS_REGION,
+      profile,
+    }
+  }
+
+  const configuredRegion = await execFileAsync('aws', ['configure', 'get', 'region'], {
+    timeout: 3_000,
+    maxBuffer: 256 * 1024,
+  })
+    .then(({ stdout }) => stdout.trim())
+    .catch(() => '')
+
+  return {
+    region: configuredRegion || DEFAULT_AWS_REGION,
+    profile,
+  }
+}
+
+const escapeMarkdownTableCell = (value: string | null | undefined): string => {
+  const normalized = value?.replace(/\s+/g, ' ').trim()
+  if (!normalized) return '-'
+  return normalized.replaceAll('|', '\\|')
+}
+
+const formatEc2InstancesMarkdown = (input: {
+  readonly instances: readonly AwsEc2InstanceRow[]
+  readonly options: AwsEc2RequestOptions
+}): string => {
+  const profileSuffix = input.options.profile
+    ? ` using profile **${input.options.profile}**`
+    : ''
+
+  if (input.instances.length === 0) {
+    return `No EC2 instances found in **${input.options.region}**${profileSuffix}.`
+  }
+
+  const rows = input.instances.map((instance) => [
+    instance.InstanceId,
+    instance.Name,
+    instance.State,
+    instance.InstanceType,
+    instance.AZ,
+    instance.PrivateIp,
+    instance.PublicIp,
+    instance.LaunchTime,
+  ].map(escapeMarkdownTableCell).join(' | '))
+
+  return [
+    `Here’s the EC2 instance list found in **${input.options.region}**${profileSuffix}. Total: **${input.instances.length}**`,
+    '',
+    '| InstanceId | Name | State | Type | AZ | Private IP | Public IP | LaunchTime |',
+    '|---|---|---|---|---|---|---|---|',
+    ...rows.map((row) => `| ${row} |`),
+  ].join('\n')
+}
+
+/**
+ * Simple EC2 inventory requests are deterministic read-only AWS CLI work.
+ * Handling them in-process avoids routing a one-command lookup through the
+ * full Receipt agent/factory continuation pipeline, which is optimized for
+ * ambiguous investigations and code work rather than inventory tables.
+ */
+const describeEc2Instances = async (
+  userText: string | undefined,
+): Promise<string> => {
+  const options = await resolveAwsRequestOptions(userText)
+  const args = [
+    ...(options.profile ? ['--profile', options.profile] : []),
+    'ec2',
+    'describe-instances',
+    '--region',
+    options.region,
+    '--query',
+    'Reservations[].Instances[].{InstanceId:InstanceId,Name:Tags[?Key==`Name`]|[0].Value,State:State.Name,InstanceType:InstanceType,AZ:Placement.AvailabilityZone,PrivateIp:PrivateIpAddress,PublicIp:PublicIpAddress,LaunchTime:LaunchTime}',
+    '--output',
+    'json',
+  ]
+  const { stdout } = await execFileAsync('aws', args, {
+    timeout: AWS_CLI_TIMEOUT_MS,
+    maxBuffer: AWS_CLI_MAX_BUFFER,
+  })
+  const parsed = JSON.parse(stdout) as unknown
+  if (!Array.isArray(parsed)) {
+    throw new Error('AWS CLI returned an unexpected EC2 payload')
+  }
+  return formatEc2InstancesMarkdown({
+    instances: parsed as AwsEc2InstanceRow[],
+    options,
+  })
+}
 
 const buildReceiptProblem = (input: {
   readonly userText?: string
@@ -63,6 +283,7 @@ const buildReceiptProblem = (input: {
     'You are handling a Receipt app chat turn.',
     'Use the real Receipt supervisor runtime.',
     'When the request needs local inspection, shell commands, cloud inventory, AWS CLI, environment checks, or other machine-context work, prefer Codex/job execution instead of answering from prior knowledge.',
+    'For simple read-only inventory or inspection requests, run the minimum command needed and return the result; do not start Factory objectives or implementation workflows unless the user asks for code changes, retries, candidates, or Factory work.',
     'Return the final answer for the end user once the investigation is complete.',
     `Thread: ${input.threadId}`,
     '',
@@ -119,10 +340,28 @@ const fetchJson = async <T>(input: {
   return (await response.json()) as T
 }
 
+const waitForReceiptJobFollowUp = async (input: {
+  readonly serverUrl: string
+  readonly jobId: string
+  readonly abortSignal?: AbortSignal
+}): Promise<ReceiptJob | undefined> => {
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline) {
+    const job = await fetchJson<ReceiptJob>({
+      url: `${input.serverUrl}/jobs/${encodeURIComponent(input.jobId)}`,
+      init: { signal: input.abortSignal },
+    })
+    if (job.result?.followUpJobId?.trim()) return job
+    await new Promise((resolve) => setTimeout(resolve, 500))
+  }
+  return undefined
+}
+
 const waitForReceiptJob = async (input: {
   readonly serverUrl: string
   readonly initialJobId: string
   readonly abortSignal?: AbortSignal
+  readonly onProgress?: (summary: string, job: ReceiptJob) => void
 }): Promise<ReceiptJob> => {
   let currentJobId = input.initialJobId
   const startedAt = Date.now()
@@ -143,8 +382,25 @@ const waitForReceiptJob = async (input: {
       continue
     }
 
-    const followUpJobId = job.result?.followUpJobId?.trim()
+    const refreshedContinuation = !job.result?.followUpJobId?.trim() &&
+      isContinuationNotice(job.result?.finalResponse)
+      ? await waitForReceiptJobFollowUp({
+        serverUrl: input.serverUrl,
+        jobId: currentJobId,
+        abortSignal: input.abortSignal,
+      })
+      : undefined
+    const effectiveJob = refreshedContinuation ?? job
+    const followUpJobId = effectiveJob.result?.followUpJobId?.trim()
+
     if (followUpJobId) {
+      const followUpRunId = effectiveJob.result?.followUpRunId?.trim()
+      input.onProgress?.(
+        followUpRunId
+          ? `Receipt continued automatically as ${followUpRunId}.`
+          : `Receipt continued automatically as ${followUpJobId}.`,
+        effectiveJob,
+      )
       currentJobId = followUpJobId
       continue
     }
@@ -169,6 +425,80 @@ const abortReceiptJob = (input: {
       by: 'apps/start',
     }),
   }).catch(() => undefined)
+}
+
+/**
+ * Bridges Receipt's job-event SSE into the app chat stream. The Receipt server
+ * intentionally publishes lightweight refresh events, so each refresh fetches
+ * the current job snapshot and turns the latest queue/progress summary into a
+ * user-visible text delta.
+ */
+const subscribeToReceiptJobProgress = async (input: {
+  readonly serverUrl: string
+  readonly jobId: string
+  readonly initialSummary?: string
+  readonly abortSignal?: AbortSignal
+  readonly onProgress: (summary: string, job: ReceiptJob) => void
+}): Promise<void> => {
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  input.abortSignal?.addEventListener('abort', abort, { once: true })
+
+  let lastSummary = input.initialSummary ?? ''
+  const emitSnapshot = async (): Promise<boolean> => {
+    const job = await fetchJson<ReceiptJob>({
+      url: `${input.serverUrl}/jobs/${encodeURIComponent(input.jobId)}`,
+      init: { signal: controller.signal },
+    })
+    const summary = summarizeReceiptJobProgress(job)
+    if (summary && summary !== lastSummary) {
+      lastSummary = summary
+      input.onProgress(summary, job)
+    }
+    return isTerminalJobStatus(job.status)
+  }
+
+  try {
+    if (await emitSnapshot()) return
+    const response = await fetch(
+      `${input.serverUrl}/jobs/${encodeURIComponent(input.jobId)}/events`,
+      {
+        headers: { Accept: 'text/event-stream' },
+        signal: controller.signal,
+      },
+    )
+    if (!response.ok || !response.body) return
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    while (!controller.signal.aborted) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let boundary = buffer.indexOf('\n\n')
+      while (boundary >= 0) {
+        const frame = buffer.slice(0, boundary)
+        buffer = buffer.slice(boundary + 2)
+        const eventName = frame
+          .split('\n')
+          .find((line) => line.startsWith('event:'))
+          ?.slice('event:'.length)
+          .trim()
+        if (eventName && eventName !== 'ping' && await emitSnapshot()) {
+          controller.abort()
+          break
+        }
+        boundary = buffer.indexOf('\n\n')
+      }
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      console.warn('Receipt job progress stream ended early', error)
+    }
+  } finally {
+    input.abortSignal?.removeEventListener('abort', abort)
+  }
 }
 
 export class ReceiptChatService extends ServiceMap.Service<
@@ -204,10 +534,19 @@ export class ReceiptChatService extends ServiceMap.Service<
             )
             let enqueuedJobId: string | undefined
 
-            const stream = createUIMessageStream<UIMessage>({
+            const stream = createUIMessageStream<ReceiptChatUIMessage>({
               onFinish,
               onError,
               execute: async ({ writer }) => {
+                const writeProgress = (progress: ReceiptProgressData): void => {
+                  writer.write({
+                    type: 'data-receipt-progress',
+                    id: 'receipt-progress',
+                    data: progress,
+                    transient: true,
+                  })
+                }
+
                 writer.write({
                   type: 'start',
                   messageId: assistantMessageId,
@@ -220,7 +559,46 @@ export class ReceiptChatService extends ServiceMap.Service<
                   },
                 })
 
+                const writeFinalResponse = (finalResponse: string): void => {
+                  writer.write({
+                    type: 'text-start',
+                    id: textPartId,
+                  })
+                  writer.write({
+                    type: 'text-delta',
+                    id: textPartId,
+                    delta: finalResponse,
+                  })
+                  writer.write({
+                    type: 'text-end',
+                    id: textPartId,
+                  })
+                  resolveUsage(undefined)
+                  writer.write({
+                    type: 'finish',
+                    finishReason: 'stop',
+                    messageMetadata: {
+                      threadId,
+                      requestId,
+                      model,
+                      modelSource: 'receipt-server',
+                      completedAt: Date.now(),
+                    },
+                  })
+                }
+
                 try {
+                  if (shouldUseAwsEc2InventoryFastPath(userText)) {
+                    writeProgress({
+                      text: 'Running AWS EC2 inventory directly.',
+                      tone: 'muted',
+                      status: 'running',
+                      updatedAt: Date.now(),
+                    })
+                    writeFinalResponse(await describeEc2Instances(userText))
+                    return
+                  }
+
                   const enqueueResponse = await fetchJson<{
                     readonly ok: boolean
                     readonly job: {
@@ -255,6 +633,14 @@ export class ReceiptChatService extends ServiceMap.Service<
                   })
 
                   enqueuedJobId = enqueueResponse.job.id
+                  const initialProgressSummary = `Receipt queued job ${enqueuedJobId}.`
+                  writeProgress({
+                    text: initialProgressSummary,
+                    tone: 'muted',
+                    jobId: enqueuedJobId,
+                    status: 'queued',
+                    updatedAt: Date.now(),
+                  })
                   if (abortSignal) {
                     abortSignal.addEventListener(
                       'abort',
@@ -270,11 +656,42 @@ export class ReceiptChatService extends ServiceMap.Service<
                     )
                   }
 
+                  const progressAbortController = new AbortController()
+                  const stopProgress = () => progressAbortController.abort()
+                  abortSignal?.addEventListener('abort', stopProgress, { once: true })
+                  const progressStream = subscribeToReceiptJobProgress({
+                    serverUrl,
+                    jobId: enqueuedJobId,
+                    initialSummary: initialProgressSummary,
+                    abortSignal: progressAbortController.signal,
+                    onProgress: (summary, job) => {
+                      writeProgress({
+                        text: summary,
+                        tone: receiptProgressTone(job),
+                        jobId: job.id,
+                        status: job.status,
+                        updatedAt: Date.now(),
+                      })
+                    },
+                  })
+
                   const settledJob = await waitForReceiptJob({
                     serverUrl,
                     initialJobId: enqueuedJobId,
                     abortSignal,
+                    onProgress: (summary, job) => {
+                      writeProgress({
+                        text: summary,
+                        tone: receiptProgressTone(job),
+                        jobId: job.id,
+                        status: job.status,
+                        updatedAt: Date.now(),
+                      })
+                    },
                   })
+                  progressAbortController.abort()
+                  abortSignal?.removeEventListener('abort', stopProgress)
+                  await progressStream.catch(() => undefined)
 
                   const finalStatus = settledJob.status
                   const finalResponse = settledJob.result?.finalResponse?.trim()
@@ -291,31 +708,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                     throw new Error('Receipt job completed without a final response')
                   }
 
-                  writer.write({
-                    type: 'text-start',
-                    id: textPartId,
-                  })
-                  writer.write({
-                    type: 'text-delta',
-                    id: textPartId,
-                    delta: finalResponse,
-                  })
-                  writer.write({
-                    type: 'text-end',
-                    id: textPartId,
-                  })
-                  resolveUsage(undefined)
-                  writer.write({
-                    type: 'finish',
-                    finishReason: 'stop',
-                    messageMetadata: {
-                      threadId,
-                      requestId,
-                      model,
-                      modelSource: 'receipt-server',
-                      completedAt: Date.now(),
-                    },
-                  })
+                  writeFinalResponse(finalResponse)
                 } catch (error) {
                   resolveUsage(undefined)
                   throw error
@@ -349,6 +742,9 @@ export class ReceiptChatService extends ServiceMap.Service<
 
 export const __receiptChatInternals = {
   buildReceiptProblem,
+  describeEc2Instances,
+  formatEc2InstancesMarkdown,
+  shouldUseAwsEc2InventoryFastPath,
   waitForReceiptJob,
   resolveReceiptServerUrl,
   MAX_JOB_WAIT_TIMEOUT_MS,

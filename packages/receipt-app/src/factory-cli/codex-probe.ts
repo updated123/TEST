@@ -190,6 +190,14 @@ const runDirectProbe = async (
       repoRoot: config.repoRoot,
       jobId,
       prompt: opts.prompt,
+      payload: {
+        kind: "factory.codex.run",
+        mode: "read_only_probe",
+        readOnly: true,
+        task: opts.prompt,
+        prompt: opts.prompt,
+        profileId: "codex-probe",
+      },
       timeoutMs: opts.timeoutMs,
       executor: new LocalCodexExecutor({
         bin: config.codexBin,
@@ -302,6 +310,8 @@ const runQueueProbe = async (
       maxAttempts: 1,
       payload: {
         kind: "factory.codex.run",
+        mode: "read_only_probe",
+        readOnly: true,
         prompt: opts.prompt,
         task: opts.prompt,
         timeoutMs: opts.timeoutMs,

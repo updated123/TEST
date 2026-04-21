@@ -2209,17 +2209,23 @@ test("factory cli: codex-probe runs direct and queue status probes without init"
       readonly finalStatus: string;
       readonly snapshots: ReadonlyArray<{ readonly status: string }>;
       readonly artifacts: { readonly lastMessagePath: string };
+      readonly rawFinal?: { readonly readOnly?: boolean; readonly mode?: string };
     };
     readonly queue?: {
       readonly finalStatus: string;
       readonly snapshots: ReadonlyArray<{ readonly status: string }>;
       readonly artifacts: { readonly lastMessagePath: string };
+      readonly rawFinal?: { readonly result?: { readonly readOnly?: boolean; readonly mode?: string } };
     };
   };
   expect(payload.ok).toBe(true);
   expect(payload.dataDir).toContain(path.join(".receipt", "data", "probes"));
   expect(payload.direct?.finalStatus).toBe("completed");
   expect(payload.queue?.finalStatus).toBe("completed");
+  expect(payload.direct?.rawFinal?.readOnly).toBe(true);
+  expect(payload.direct?.rawFinal?.mode).toBe("read_only_probe");
+  expect(payload.queue?.rawFinal?.result?.readOnly).toBe(true);
+  expect(payload.queue?.rawFinal?.result?.mode).toBe("read_only_probe");
   expect(payload.direct?.snapshots.some((snapshot) => snapshot.status === "running")).toBe(true);
   expect(payload.queue?.snapshots.some((snapshot) => snapshot.status === "queued")).toBe(true);
   expect(payload.queue?.snapshots.some((snapshot) => snapshot.status === "completed")).toBe(true);

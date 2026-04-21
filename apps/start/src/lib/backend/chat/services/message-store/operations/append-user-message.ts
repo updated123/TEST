@@ -17,6 +17,26 @@ import {
 } from '../helpers'
 import type { MessageStoreServiceShape } from '../../message-store.service'
 
+function isDuplicateMessageInsertError(error: unknown): boolean {
+  const record =
+    typeof error === 'object' && error !== null
+      ? (error as { code?: unknown; cause?: unknown; message?: unknown })
+      : undefined
+  const details = [
+    record?.code,
+    record?.message,
+    record?.cause,
+    error instanceof Error ? error.message : undefined,
+    String(error),
+  ]
+    .filter((detail): detail is string => typeof detail === 'string')
+    .join('\n')
+
+  return /(^|\b)23505(\b|$)|duplicate key|unique constraint|UNIQUE constraint failed/i.test(
+    details,
+  )
+}
+
 export const makeAppendUserMessageOperation = (dependencies: {
   readonly zeroDatabase: ZeroDatabaseService['Service']
   readonly attachmentRag: AttachmentRagService['Service']
@@ -171,9 +191,13 @@ export const makeAppendUserMessageOperation = (dependencies: {
                   })),
                   attachmentsIds: linkedAttachments.map((attachment) => attachment.id),
                 })
-              } catch {
-                // Duplicate insert on retry; row already exists.
-                return
+              } catch (error) {
+                if (isDuplicateMessageInsertError(error)) {
+                  // Duplicate insert on retry; row already exists.
+                  return
+                }
+
+                throw error
               }
 
               const activeChildByParent = normalizeThreadActiveChildMap(

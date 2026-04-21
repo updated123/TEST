@@ -3,12 +3,12 @@ import {
   streamdownStaticComponents,
   streamdownStreamingComponents,
 } from './streamdown-components'
-import { inlineCitationRemarkPlugin } from './inline-citation-remark-plugin'
 import type {
   AssistantPartRenderContext,
   AssistantPartRenderer,
 } from '../types'
 import { useStreamdownPlugins } from './use-streamdown-plugins'
+import { chatStreamdownRemarkPlugins } from './streamdown-remark-plugins'
 
 function AssistantTextPart({
   isMessageStreaming,
@@ -25,7 +25,7 @@ function AssistantTextPart({
       controls={false}
       isAnimating={isMessageStreaming}
       mode={isMessageStreaming ? 'streaming' : 'static'}
-      remarkPlugins={[inlineCitationRemarkPlugin]}
+      remarkPlugins={chatStreamdownRemarkPlugins}
       components={
         isMessageStreaming
           ? streamdownStreamingComponents
