@@ -32,7 +32,7 @@ const DEFAULT_RECEIPT_SERVER_URL = 'http://localhost:8787'
 const DEFAULT_JOB_WAIT_TIMEOUT_MS = 30_000
 const MAX_JOB_WAIT_TIMEOUT_MS = 120_000
 const MAX_RECEIPT_CHAIN_HOPS = 8
-const MAX_RECEIPT_CHAIN_DURATION_MS = 5 * 60_000
+const MAX_RECEIPT_CHAIN_DURATION_MS = 30 * 60_000
 const AWS_CLI_TIMEOUT_MS = 30_000
 const AWS_CLI_MAX_BUFFER = 5 * 1024 * 1024
 const DEFAULT_AWS_REGION = 'us-east-1'
@@ -73,6 +73,9 @@ type ReceiptJobResult = {
   readonly summary?: string
   readonly message?: string
   readonly note?: string
+  readonly failure?: {
+    readonly message?: string
+  }
   readonly lastMessage?: string
   readonly stdoutTail?: string
   readonly stderrTail?: string
@@ -400,6 +403,26 @@ const summarizeReceiptJobProgress = (job: ReceiptJob): string | undefined => {
   }
   if (job.status === 'completed' && isContinuationNotice(detail)) return undefined
   return detail
+}
+
+const formatReceiptJobFailureResponse = (job: ReceiptJob): string => {
+  const failure = compactProgressLine(
+    job.lastError ??
+      job.result?.failure?.message ??
+      job.result?.message ??
+      job.result?.note ??
+      job.result?.finalResponse,
+    400,
+  )
+  const status = job.status || 'failed'
+  return [
+    `Receipt stopped before completing this response.`,
+    '',
+    `Status: ${status}.`,
+    failure ? `Reason: ${failure}` : undefined,
+    '',
+    'This was reported by the Receipt runtime; it was not a normal completed answer.',
+  ].filter((line): line is string => line !== undefined).join('\n')
 }
 
 const receiptProgressTone = (job: ReceiptJob): ReceiptProgressData['tone'] =>
@@ -1146,11 +1169,16 @@ export class ReceiptChatService extends ServiceMap.Service<
                   const finalResponse = settledJob.result?.finalResponse?.trim()
 
                   if (finalStatus !== 'completed') {
-                    throw new Error(
-                      settledJob.lastError
-                      || finalResponse
-                      || `Receipt job ended with status ${finalStatus}`,
-                    )
+                    const failureResponse = formatReceiptJobFailureResponse(settledJob)
+                    writeProgress({
+                      text: compactProgressLine(failureResponse) ?? failureResponse,
+                      tone: 'error',
+                      jobId: settledJob.id,
+                      status: settledJob.status,
+                      updatedAt: Date.now(),
+                    })
+                    writeFinalResponse(failureResponse)
+                    return
                   }
 
                   if (!finalResponse) {
@@ -1192,6 +1220,7 @@ export class ReceiptChatService extends ServiceMap.Service<
 export const __receiptChatInternals = {
   buildReceiptProblem,
   describeEc2Instances,
+  formatReceiptJobFailureResponse,
   formatInventoryRowsMarkdown,
   listS3Buckets,
   shouldUseAwsEc2InventoryFastPath,

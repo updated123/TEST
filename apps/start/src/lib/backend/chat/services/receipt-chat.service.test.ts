@@ -88,6 +88,24 @@ describe('ReceiptChatService internals', () => {
     ).toContain('do not start Factory objectives')
   })
 
+  it('formats Receipt runtime failures as assistant-visible responses', () => {
+    const response = __receiptChatInternals.formatReceiptJobFailureResponse({
+      id: 'job-failed',
+      status: 'failed',
+      result: {
+        failure: {
+          message: 'structured model call (iteration 13) timed out after 60000ms',
+        },
+      },
+    })
+
+    expect(response).toContain('Receipt stopped before completing this response.')
+    expect(response).toContain('Status: failed.')
+    expect(response).toContain(
+      'Reason: structured model call (iteration 13) timed out after 60000ms',
+    )
+  })
+
   it('reconnects when Receipt wait loses a transient socket connection', async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
