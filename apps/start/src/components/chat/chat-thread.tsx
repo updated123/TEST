@@ -138,6 +138,7 @@ export function ChatThread() {
     hasHydratedActiveThread,
     branchSelectorsByAnchorMessageId,
     runtimeStatusLine,
+    runtimeStatusLines,
   } = useChatMessages()
   const {
     regenerateMessage,
@@ -331,18 +332,38 @@ export function ChatThread() {
                   className="flex size-9 items-center justify-center"
                   aria-hidden="true"
                 />
-                {runtimeStatusLine && (
-                  <p
+                {runtimeStatusLines.length > 0 && (
+                  <ol
                     aria-live="polite"
-                    aria-atomic="true"
-                    className={
-                      runtimeStatusLine.tone === 'error'
-                        ? 'text-xs text-destructive'
-                        : 'text-xs text-muted-foreground'
-                    }
+                    aria-atomic="false"
+                    className="flex min-w-0 flex-col gap-1"
                   >
-                    {runtimeStatusLine.text}
-                  </p>
+                    {runtimeStatusLines.map((line, index) => {
+                      const isLatest = index === runtimeStatusLines.length - 1
+                      return (
+                        <li
+                          key={`${line.text}-${index}`}
+                          className={
+                            line.tone === 'error'
+                              ? 'flex min-w-0 items-start gap-2 text-xs text-destructive'
+                              : isLatest
+                                ? 'flex min-w-0 items-start gap-2 text-xs text-muted-foreground'
+                                : 'flex min-w-0 items-start gap-2 text-xs text-muted-foreground/70'
+                          }
+                        >
+                          <span
+                            className={
+                              isLatest
+                                ? 'mt-[0.45em] size-1.5 shrink-0 rounded-full bg-current'
+                                : 'mt-[0.45em] size-1 shrink-0 rounded-full bg-current'
+                            }
+                            aria-hidden="true"
+                          />
+                          <span className="min-w-0 break-words">{line.text}</span>
+                        </li>
+                      )
+                    })}
+                  </ol>
                 )}
               </div>
             </div>

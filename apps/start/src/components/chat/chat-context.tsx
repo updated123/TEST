@@ -229,6 +229,8 @@ type ChatRuntimeStatusLine = {
   readonly tone: 'muted' | 'error'
 }
 
+const MAX_RECEIPT_PROGRESS_STEPS = 6
+
 type ChatMessagesContextValue = {
   messages: ChatUIMessage[]
   status: ReturnType<typeof useAIChat<ChatUIMessage>>['status']
@@ -239,6 +241,7 @@ type ChatMessagesContextValue = {
   branchCost?: number
   showBranchCost: boolean
   runtimeStatusLine?: ChatRuntimeStatusLine
+  runtimeStatusLines: readonly ChatRuntimeStatusLine[]
 }
 
 const ChatMessagesContext = createContext<ChatMessagesContextValue | null>(null)
@@ -413,6 +416,16 @@ function buildReceiptRuntimeStatusLine(input: {
   }
 
   return undefined
+}
+
+function appendReceiptProgressLine(
+  current: readonly ChatRuntimeStatusLine[],
+  next: ChatRuntimeStatusLine,
+): readonly ChatRuntimeStatusLine[] {
+  const latest = current.at(-1)
+  if (latest?.text === next.text && latest.tone === next.tone) return current
+
+  return [...current, next].slice(-MAX_RECEIPT_PROGRESS_STEPS)
 }
 
 function isReceiptProgressPart(
@@ -1280,8 +1293,10 @@ export function ChatProvider({
     [],
   )
 
-  const [receiptProgressLine, setReceiptProgressLine] =
-    useState<ChatRuntimeStatusLine | undefined>(undefined)
+  const [receiptProgressLines, setReceiptProgressLines] = useState<
+    readonly ChatRuntimeStatusLine[]
+  >([])
+  const receiptProgressLine = receiptProgressLines.at(-1)
   const {
     messages,
     status,
@@ -1297,10 +1312,10 @@ export function ChatProvider({
       if (!isReceiptProgressPart(dataPart)) return
       const text = dataPart.data.text.trim()
       if (!text) return
-      setReceiptProgressLine({
+      setReceiptProgressLines((current) => appendReceiptProgressLine(current, {
         text,
         tone: dataPart.data.tone === 'error' ? 'error' : 'muted',
-      })
+      }))
     },
     onError: (chatError) => {
       setLocalError(chatError)
@@ -1372,6 +1387,21 @@ export function ChatProvider({
     ],
   )
 
+  const runtimeStatusLines = useMemo<readonly ChatRuntimeStatusLine[]>(() => {
+    if (!runtimeStatusLine) return []
+
+    const latestProgress = receiptProgressLines.at(-1)
+    if (
+      latestProgress &&
+      latestProgress.text === runtimeStatusLine.text &&
+      latestProgress.tone === runtimeStatusLine.tone
+    ) {
+      return receiptProgressLines
+    }
+
+    return [runtimeStatusLine]
+  }, [receiptProgressLines, runtimeStatusLine])
+
   useEffect(() => {
     setClientChatScope({
       userId: isAnonymous ? undefined : user?.id,
@@ -1395,7 +1425,7 @@ export function ChatProvider({
   ])
 
   useEffect(() => {
-    setReceiptProgressLine(undefined)
+    setReceiptProgressLines([])
   }, [activeThreadId])
 
   useEffect(() => {
@@ -1907,7 +1937,7 @@ export function ChatProvider({
         }
 
         pendingAttachmentsRef.current = attachments
-        setReceiptProgressLine(undefined)
+        setReceiptProgressLines([])
         await sendAIMessageRef.current({ text })
         createIfMissingRef.current = false
         if (creatingThread) {
@@ -2496,6 +2526,7 @@ export function ChatProvider({
       branchCost,
       showBranchCost,
       runtimeStatusLine,
+      runtimeStatusLines,
     }),
     [
       messages,
@@ -2507,6 +2538,7 @@ export function ChatProvider({
       branchCost,
       showBranchCost,
       runtimeStatusLine,
+      runtimeStatusLines,
     ],
   )
 
