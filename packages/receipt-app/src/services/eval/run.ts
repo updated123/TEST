@@ -438,6 +438,39 @@ const actionsMatch = (left: ComputerUseAction, right: ComputerUseAction): boolea
   && normalizeActionValue(left.url) === normalizeActionValue(right.url)
   && normalizeActionValue(left.text) === normalizeActionValue(right.text);
 
+const computerUseStateMeetsSuccessCriteria = async (input: {
+  readonly scenario: ComputerUseEvalScenario;
+  readonly state: NonNullable<ComputerUseEvalScenario["setup"]["model"]>["states"][number];
+  readonly artifactsRoot: string;
+}): Promise<boolean> => {
+  if (input.scenario.successCriteria.length === 0) return false;
+
+  for (const assertion of input.scenario.successCriteria) {
+    switch (assertion.type) {
+      case "state_equals":
+        if (input.state.id !== assertion.stateId) return false;
+        break;
+      case "url_contains":
+        if (!(input.state.url?.includes(assertion.value) ?? false)) return false;
+        break;
+      case "text_present":
+        if (!input.state.text.some((entry) => entry.includes(assertion.value))) {
+          return false;
+        }
+        break;
+      case "artifact_exists":
+        try {
+          await fs.access(path.join(input.artifactsRoot, assertion.artifact));
+        } catch {
+          return false;
+        }
+        break;
+    }
+  }
+
+  return true;
+};
+
 const runComputerUseScenario = async (input: {
   readonly dataDir: string;
   readonly repoRoot: string;
@@ -655,6 +688,42 @@ const runComputerUseScenario = async (input: {
     });
     currentState = nextState;
     visitedStates.push(currentState.id);
+
+    if (await computerUseStateMeetsSuccessCriteria({
+      scenario: input.scenario,
+      state: currentState,
+      artifactsRoot: input.artifactPaths.root,
+    })) {
+      const capturedAt = Date.now();
+      session = reduceComputerUseSession(session, {
+        type: "computer_use.snapshot.captured",
+        sessionId,
+        stateId: currentState.id,
+        url: currentState.url,
+        text: currentState.text,
+        elementCount: currentState.elements.length,
+        screenshotPath: currentState.screenshotPath,
+        capturedAt,
+      });
+      await emitRunEvent({
+        dataDir: input.dataDir,
+        timeline: input.timeline,
+        stream: sessionStream,
+        event: {
+          type: "computer_use.snapshot.captured",
+          sessionId,
+          stateId: currentState.id,
+          url: currentState.url,
+          text: currentState.text,
+          elementCount: currentState.elements.length,
+          screenshotPath: currentState.screenshotPath,
+          capturedAt,
+        },
+        suffix: `snapshot-final-${index + 1}`,
+        detail: currentState.id,
+      });
+      break;
+    }
   }
 
   const completedAt = Date.now();
