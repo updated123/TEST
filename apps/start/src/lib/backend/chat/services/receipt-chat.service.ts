@@ -21,6 +21,7 @@ import {
   recordChatTurnCompleted,
   recordChatTurnFailed,
   recordChatTurnStarted,
+  resolveReceiptDataDir,
 } from '@/lib/backend/receipt/chat-bridge'
 import {
   normalizeFinalAnswerForChat,
@@ -83,8 +84,34 @@ type ReceiptJobResult = {
 type ReceiptJob = {
   readonly id: string
   readonly status: string
+  readonly payload?: {
+    readonly stream?: string
+    readonly runId?: string
+  }
   readonly result?: ReceiptJobResult
   readonly lastError?: string
+}
+
+type ReceiptDbLike = {
+  readonly read: <T>(work: () => T) => T
+  readonly sqlite: {
+    readonly query: (sql: string) => {
+      readonly all: (...params: readonly unknown[]) => readonly unknown[]
+    }
+  }
+}
+
+type ReceiptProgressDeps = {
+  readonly getReceiptDb: (dataDir: string) => ReceiptDbLike
+}
+
+type ReceiptProgressRow = {
+  readonly globalSeq: number
+  readonly stream: string
+  readonly streamSeq: number
+  readonly ts: number
+  readonly eventType: string
+  readonly bodyJson: string
 }
 
 type AwsRequestOptions = {
@@ -105,6 +132,18 @@ const isContinuationNotice = (value: string | undefined): boolean =>
 const isAbortError = (error: unknown): boolean =>
   error instanceof Error &&
   (error.name === 'AbortError' || error.message.toLowerCase().includes('aborted'))
+
+let receiptProgressDepsPromise: Promise<ReceiptProgressDeps> | undefined
+
+const loadReceiptProgressDeps = (): Promise<ReceiptProgressDeps> => {
+  if (receiptProgressDepsPromise) return receiptProgressDepsPromise
+  receiptProgressDepsPromise = import(
+    '../../../../../../../packages/receipt-app/src/db/client.ts'
+  ).then((mod) => ({
+    getReceiptDb: mod.getReceiptDb as ReceiptProgressDeps['getReceiptDb'],
+  }))
+  return receiptProgressDepsPromise
+}
 
 /**
  * In dev the Receipt watcher can restart while the web server is waiting on a
@@ -161,6 +200,168 @@ const compactProgressLine = (
     : `${normalized.slice(0, Math.max(0, max - 1)).trimEnd()}…`
 }
 
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+
+const asString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0
+    ? value.trim()
+    : undefined
+
+const asNumber = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? value
+    : undefined
+
+const parseJsonRecord = (value: string | undefined): Record<string, unknown> | undefined => {
+  if (!value) return undefined
+  try {
+    return asRecord(JSON.parse(value))
+  } catch {
+    return undefined
+  }
+}
+
+const readReceiptProgressRows = async (input: {
+  readonly dataDir: string
+  readonly sessionStream: string
+  readonly afterGlobalSeq: number
+}): Promise<readonly ReceiptProgressRow[]> => {
+  const { getReceiptDb } = await loadReceiptProgressDeps()
+  const db = getReceiptDb(input.dataDir)
+  const rows = db.read(() =>
+    db.sqlite.query(`
+      SELECT
+        global_seq AS globalSeq,
+        stream,
+        stream_seq AS streamSeq,
+        ts,
+        event_type AS eventType,
+        body_json AS bodyJson
+      FROM receipts
+      WHERE global_seq > ?
+        AND stream LIKE ?
+      ORDER BY global_seq
+      LIMIT 300
+    `).all(input.afterGlobalSeq, `${input.sessionStream}/runs/%`),
+  )
+
+  return rows.flatMap((row) => {
+    const record = asRecord(row)
+    const globalSeq = asNumber(record?.globalSeq)
+    const streamSeq = asNumber(record?.streamSeq)
+    const ts = asNumber(record?.ts)
+    const stream = asString(record?.stream)
+    const eventType = asString(record?.eventType)
+    const bodyJson = asString(record?.bodyJson)
+    if (
+      globalSeq == null ||
+      streamSeq == null ||
+      ts == null ||
+      !stream ||
+      !eventType ||
+      !bodyJson
+    ) {
+      return []
+    }
+    return [{ globalSeq, stream, streamSeq, ts, eventType, bodyJson }]
+  })
+}
+
+const parseReceiptProgressOutputSummary = (
+  output: string | undefined,
+): string | undefined => {
+  const parsed = parseJsonRecord(output)
+  const latest = asRecord(parsed?.latest)
+  const latestStatus = asString(latest?.status)
+  const latestJobId = asString(latest?.jobId)
+  const worker = asString(parsed?.worker) ?? asString(latest?.worker)
+  if (latestStatus || latestJobId) {
+    return [
+      worker,
+      latestJobId,
+      latestStatus ? `is ${latestStatus}` : 'updated',
+    ].filter(Boolean).join(' ')
+  }
+
+  return compactProgressLine(
+    asString(parsed?.summary) ??
+      asString(parsed?.message) ??
+      asString(parsed?.note) ??
+      output,
+    180,
+  )
+}
+
+const formatReceiptProgressEvent = (
+  body: Record<string, unknown>,
+): string | undefined => {
+  const type = asString(body.type)
+  if (!type) return undefined
+
+  const iteration = asNumber(body.iteration)
+  const tool = asString(body.tool) ?? asString(body.name)
+  const summary = compactProgressLine(asString(body.summary), 180)
+
+  switch (type) {
+    case 'run.configured': {
+      const config = asRecord(body.config)
+      const maxIterations = asNumber(config?.maxIterations)
+      return maxIterations
+        ? `Configured Receipt run with a ${maxIterations}-step budget.`
+        : 'Configured Receipt run.'
+    }
+    case 'run.status': {
+      const status = asString(body.status)
+      if (!status || status === 'running') return undefined
+      const note = compactProgressLine(asString(body.note), 180)
+      return note ? `Receipt run ${status}: ${note}` : `Receipt run ${status}.`
+    }
+    case 'iteration.started':
+      return iteration ? `Started iteration ${iteration}.` : 'Started next iteration.'
+    case 'validation.report': {
+      if (body.ok !== true || !summary) return undefined
+      return `Validated ${asString(body.gate) ?? 'model output'}: ${summary}.`
+    }
+    case 'thought.logged':
+      // Do not expose private reasoning text verbatim; surface that progress was recorded.
+      return iteration
+        ? `Recorded reasoning for iteration ${iteration}.`
+        : 'Recorded reasoning for the next action.'
+    case 'action.planned':
+      return tool ? `Planned ${tool}.` : summary
+    case 'tool.called':
+      return summary
+        ? `${tool ?? 'Tool'}: ${summary}`
+        : tool
+          ? `Called ${tool}.`
+          : undefined
+    case 'tool.observed': {
+      const outputSummary = parseReceiptProgressOutputSummary(asString(body.output))
+      return outputSummary
+        ? `${tool ?? 'Tool'} returned: ${outputSummary}`
+        : tool
+          ? `${tool} returned an update.`
+          : undefined
+    }
+    case 'context.pruned':
+      return compactProgressLine(asString(body.note), 180) ?? 'Trimmed context for the next step.'
+    case 'run.continued':
+      return summary ??
+        (asString(body.nextRunId)
+          ? `Continuing automatically as ${asString(body.nextRunId)}.`
+          : 'Continuing automatically.')
+    case 'response.finalized':
+    case 'problem.set':
+    case 'memory.slice':
+      return undefined
+    default:
+      return summary ? `${type}: ${summary}` : undefined
+  }
+}
+
 const summarizeReceiptJobProgress = (job: ReceiptJob): string | undefined => {
   const detail = compactProgressLine(
     job.result?.summary
@@ -193,6 +394,7 @@ const summarizeReceiptJobProgress = (job: ReceiptJob): string | undefined => {
       ? `Receipt job ${job.id} was canceled: ${detail}`
       : `Receipt job ${job.id} was canceled.`
   }
+  if (job.status === 'completed' && isContinuationNotice(detail)) return undefined
   return detail
 }
 
@@ -543,15 +745,53 @@ const abortReceiptJob = (input: {
   }).catch(() => undefined)
 }
 
+const consumeReceiptSse = async (input: {
+  readonly url: string
+  readonly abortSignal: AbortSignal
+  readonly onEvent: (eventName: string) => Promise<void>
+}): Promise<void> => {
+  const response = await fetch(input.url, {
+    headers: { Accept: 'text/event-stream' },
+    signal: input.abortSignal,
+  })
+  if (!response.ok || !response.body) return
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (!input.abortSignal.aborted) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let boundary = buffer.indexOf('\n\n')
+    while (boundary >= 0) {
+      const frame = buffer.slice(0, boundary)
+      buffer = buffer.slice(boundary + 2)
+      const eventName = frame
+        .split('\n')
+        .find((line) => line.startsWith('event:'))
+        ?.slice('event:'.length)
+        .trim()
+      if (eventName && eventName !== 'ping') {
+        await input.onEvent(eventName)
+      }
+      boundary = buffer.indexOf('\n\n')
+    }
+  }
+}
+
 /**
- * Bridges Receipt's job-event SSE into the app chat stream. The Receipt server
- * intentionally publishes lightweight refresh events, so each refresh fetches
- * the current job snapshot and turns the latest queue/progress summary into a
- * user-visible text delta.
+ * Bridges Receipt's live refresh channels into the app chat stream. Job events
+ * only say "refresh this job", while Receipt events tell us an append happened;
+ * the app therefore fetches current job snapshots for queue lifecycle and reads
+ * the append-only receipt log for actual run/tool progress.
  */
 const subscribeToReceiptJobProgress = async (input: {
   readonly serverUrl: string
   readonly jobId: string
+  readonly sessionStream?: string
+  readonly initialRunId?: string
+  readonly dataDir?: string
   readonly initialSummary?: string
   readonly abortSignal?: AbortSignal
   readonly onProgress: (summary: string, job: ReceiptJob) => void
@@ -561,11 +801,25 @@ const subscribeToReceiptJobProgress = async (input: {
   input.abortSignal?.addEventListener('abort', abort, { once: true })
 
   let lastSummary = input.initialSummary ?? ''
+  let lastReceiptGlobalSeq = 0
+  const trackedRunIds = new Set(
+    [input.initialRunId]
+      .map((runId) => runId?.trim())
+      .filter((runId): runId is string => Boolean(runId)),
+  )
+
   const emitSnapshot = async (): Promise<boolean> => {
     const job = await fetchJson<ReceiptJob>({
       url: `${input.serverUrl}/jobs/${encodeURIComponent(input.jobId)}`,
       init: { signal: controller.signal },
     })
+    const payloadRunId = job.payload?.runId?.trim()
+    const resultRunId = job.result?.runId?.trim()
+    const followUpRunId = job.result?.followUpRunId?.trim()
+    if (payloadRunId) trackedRunIds.add(payloadRunId)
+    if (resultRunId) trackedRunIds.add(resultRunId)
+    if (followUpRunId) trackedRunIds.add(followUpRunId)
+
     const summary = summarizeReceiptJobProgress(job)
     if (summary && summary !== lastSummary) {
       lastSummary = summary
@@ -574,40 +828,65 @@ const subscribeToReceiptJobProgress = async (input: {
     return isTerminalJobStatus(job.status)
   }
 
-  try {
-    if (await emitSnapshot()) return
-    const response = await fetch(
-      `${input.serverUrl}/jobs/${encodeURIComponent(input.jobId)}/events`,
-      {
-        headers: { Accept: 'text/event-stream' },
-        signal: controller.signal,
-      },
-    )
-    if (!response.ok || !response.body) return
+  const emitReceiptProgress = async (): Promise<void> => {
+    if (!input.sessionStream) return
+    const rows = await readReceiptProgressRows({
+      dataDir: input.dataDir ?? resolveReceiptDataDir(),
+      sessionStream: input.sessionStream,
+      afterGlobalSeq: lastReceiptGlobalSeq,
+    })
 
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-    while (!controller.signal.aborted) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let boundary = buffer.indexOf('\n\n')
-      while (boundary >= 0) {
-        const frame = buffer.slice(0, boundary)
-        buffer = buffer.slice(boundary + 2)
-        const eventName = frame
-          .split('\n')
-          .find((line) => line.startsWith('event:'))
-          ?.slice('event:'.length)
-          .trim()
-        if (eventName && eventName !== 'ping' && await emitSnapshot()) {
-          controller.abort()
-          break
+    for (const row of rows) {
+      lastReceiptGlobalSeq = Math.max(lastReceiptGlobalSeq, row.globalSeq)
+      const body = parseJsonRecord(row.bodyJson)
+      if (!body) continue
+
+      const runId = asString(body.runId)
+      if (body.type === 'run.continued') {
+        const nextRunId = asString(body.nextRunId)
+        if (runId && trackedRunIds.has(runId) && nextRunId) {
+          trackedRunIds.add(nextRunId)
         }
-        boundary = buffer.indexOf('\n\n')
       }
+      if (!runId || !trackedRunIds.has(runId)) continue
+
+      const summary = formatReceiptProgressEvent(body)
+      if (!summary || summary === lastSummary) continue
+      lastSummary = summary
+      input.onProgress(summary, {
+        id: input.jobId,
+        status: 'running',
+      })
     }
+  }
+
+  try {
+    const terminal = await emitSnapshot()
+    await emitReceiptProgress()
+    if (terminal && !input.sessionStream) return
+
+    const streams = [
+      consumeReceiptSse({
+        url: `${input.serverUrl}/jobs/${encodeURIComponent(input.jobId)}/events`,
+        abortSignal: controller.signal,
+        onEvent: async () => {
+          const jobTerminal = await emitSnapshot()
+          await emitReceiptProgress()
+          if (jobTerminal && !input.sessionStream) controller.abort()
+        },
+      }),
+    ]
+    if (input.sessionStream) {
+      streams.push(
+        consumeReceiptSse({
+          url: `${input.serverUrl}/receipt/stream`,
+          abortSignal: controller.signal,
+          onEvent: emitReceiptProgress,
+        }),
+      )
+    }
+
+    await Promise.allSettled(streams)
   } catch (error) {
     if (!controller.signal.aborted) {
       console.warn('Receipt job progress stream ended early', error)
@@ -833,6 +1112,8 @@ export class ReceiptChatService extends ServiceMap.Service<
                   const progressStream = subscribeToReceiptJobProgress({
                     serverUrl,
                     jobId: enqueuedJobId,
+                    sessionStream,
+                    initialRunId: requestId,
                     initialSummary: initialProgressSummary,
                     abortSignal: progressAbortController.signal,
                     onProgress: (summary, job) => {

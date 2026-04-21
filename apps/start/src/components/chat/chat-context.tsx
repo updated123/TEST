@@ -229,7 +229,7 @@ type ChatRuntimeStatusLine = {
   readonly tone: 'muted' | 'error'
 }
 
-const MAX_RECEIPT_PROGRESS_STEPS = 6
+const MAX_RECEIPT_PROGRESS_STEPS = 12
 
 type ChatMessagesContextValue = {
   messages: ChatUIMessage[]
