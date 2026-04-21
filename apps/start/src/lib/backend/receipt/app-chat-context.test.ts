@@ -211,4 +211,99 @@ describe('app chat context projection', () => {
       'Billing for the last three months is available.',
     ])
   })
+
+  it('does not let duplicated running receipts revive a terminal failed run', () => {
+    const sessionStream = 'apps/start/repo123/app-chat/sessions/thread-1'
+    const projection = projectAppChatContextFromReceipts({
+      sessionStream,
+      receipts: [
+        {
+          stream: sessionStream,
+          ts: 10,
+          hash: 'hash-running-1',
+          globalSeq: 1,
+          body: {
+            type: 'run.status',
+            runId: 'run-1',
+            status: 'running',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 20,
+          hash: 'hash-failed',
+          globalSeq: 2,
+          body: {
+            type: 'run.status',
+            runId: 'run-1',
+            status: 'failed',
+            note: 'structured model call timed out',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 30,
+          hash: 'hash-running-2',
+          globalSeq: 3,
+          body: {
+            type: 'run.status',
+            runId: 'run-1',
+            status: 'running',
+          },
+        },
+      ],
+    })
+
+    expect(projection?.runs).toEqual([
+      {
+        runId: 'run-1',
+        status: 'failed',
+        firstTs: 10,
+        updatedAt: 30,
+        terminal: true,
+      },
+    ])
+  })
+
+  it('projects only the user request from Receipt supervisor prompts', () => {
+    const sessionStream = 'apps/start/repo123/app-chat/sessions/thread-1'
+    const projection = projectAppChatContextFromReceipts({
+      sessionStream,
+      receipts: [
+        {
+          stream: sessionStream,
+          ts: 10,
+          hash: 'hash-user',
+          globalSeq: 1,
+          body: {
+            type: 'problem.set',
+            runId: 'run-1',
+            problem: [
+              'You are handling a Receipt app chat turn.',
+              'Use the real Receipt supervisor runtime.',
+              'Thread: thread-1',
+              '',
+              'User request:',
+              'What are the greatest mathematical conjectures still waiting to be proven?',
+            ].join('\n'),
+          },
+        },
+      ],
+    })
+
+    expect(projection?.conversation).toEqual([
+      {
+        role: 'user',
+        text: 'What are the greatest mathematical conjectures still waiting to be proven?',
+        runId: 'run-1',
+        ts: 10,
+        refs: [
+          expect.objectContaining({
+            stream: sessionStream,
+            eventType: 'problem.set',
+          }),
+        ],
+      },
+    ])
+  })
 })

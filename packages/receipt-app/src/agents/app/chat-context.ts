@@ -58,6 +58,23 @@ const asString = (value: unknown): string | undefined =>
 const isContinuationFinalText = (value: string): boolean =>
   /\bcontinu(?:e|ing|ed)\s+automatically\b/i.test(value);
 
+const isTerminalRunStatus = (status: AppChatContextRun["status"] | undefined): boolean =>
+  status === "failed" || status === "completed";
+
+const USER_REQUEST_MARKER = "\nUser request:\n";
+
+/**
+ * App chat runs wrap the user's text in a Receipt supervisor prompt. The prompt
+ * is useful for the runtime but should not become the durable user transcript.
+ */
+const displayProblemText = (problem: string): string => {
+  const text = problem.trim();
+  const markerIndex = text.lastIndexOf(USER_REQUEST_MARKER);
+  if (markerIndex < 0) return text;
+  const userText = text.slice(markerIndex + USER_REQUEST_MARKER.length).trim();
+  return userText || text;
+};
+
 const toSourceRef = (receipt: AppChatContextReceiptLike): FactoryChatContextSourceRef => ({
   stream: receipt.stream,
   eventType: receipt.eventType ?? receipt.body.type,
@@ -158,12 +175,15 @@ export const projectAppChatContextFromReceipts = (input: {
     if (!runId) continue;
     const nextStatus = receipt.body.type === "run.status" ? receipt.body.status : undefined;
     const currentRun = runs.get(runId);
+    const status = currentRun?.terminal === true && !isTerminalRunStatus(nextStatus)
+      ? currentRun.status
+      : nextStatus ?? currentRun?.status;
     runs.set(runId, {
       runId,
-      status: nextStatus ?? currentRun?.status,
+      status,
       firstTs: currentRun ? Math.min(currentRun.firstTs, receipt.ts) : receipt.ts,
       updatedAt: Math.max(currentRun?.updatedAt ?? receipt.ts, receipt.ts),
-      terminal: nextStatus === "failed" || nextStatus === "completed" || currentRun?.terminal === true,
+      terminal: isTerminalRunStatus(status) || currentRun?.terminal === true,
     });
   }
 
@@ -171,7 +191,7 @@ export const projectAppChatContextFromReceipts = (input: {
     const sourceRef = toSourceRef(receipt);
 
     if (receipt.body.type === "problem.set") {
-      const text = receipt.body.problem.trim();
+      const text = displayProblemText(receipt.body.problem);
       if (!text) continue;
       const key = `${receipt.body.runId}:user:${normalizeForGrouping(text)}`;
       const existing = messages.get(key);

@@ -255,6 +255,7 @@ type ReceiptRunStatusSnapshot = {
   readonly runId: string
   readonly status?: 'running' | 'failed' | 'completed'
   readonly updatedAt: number
+  readonly terminal?: boolean
 }
 
 /**
@@ -284,11 +285,16 @@ function parseReceiptRunSnapshots(
         'updatedAt' in run && typeof run.updatedAt === 'number'
           ? run.updatedAt
           : 0
+      const terminal =
+        'terminal' in run && typeof run.terminal === 'boolean'
+          ? run.terminal
+          : undefined
 
       return {
         runId: run.runId,
         status,
         updatedAt,
+        terminal,
       }
     })
     .filter((run): run is ReceiptRunStatusSnapshot => run != null)
@@ -322,14 +328,20 @@ function buildReceiptRuntimeStatusLine(input: {
   )
   const isTransportActive =
     input.transportStatus === 'submitted' || input.transportStatus === 'streaming'
+  const activeRunIsTerminal =
+    activeRun?.terminal === true ||
+    activeRun?.status === 'failed' ||
+    activeRun?.status === 'completed'
   const threadIsActive =
-    input.threadGenerationStatus === 'pending' ||
-    input.threadGenerationStatus === 'generation'
+    !activeRunIsTerminal &&
+    (input.threadGenerationStatus === 'pending' ||
+      input.threadGenerationStatus === 'generation')
   const threadIsTerminal =
     input.threadGenerationStatus === 'completed' ||
     input.threadGenerationStatus === 'failed'
   const receiptIsActive =
     !threadIsTerminal &&
+    !activeRunIsTerminal &&
     (input.receiptGenerationStatus === 'pending' ||
       input.receiptGenerationStatus === 'generation')
   const isGenerating =
