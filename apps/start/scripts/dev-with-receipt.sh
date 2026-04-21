@@ -5,6 +5,7 @@ APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT_DIR="$(cd "${APP_DIR}/../.." && pwd)"
 WEB_PORT="${PORT:-3000}"
 RECEIPT_PORT="${RECEIPT_PORT:-8787}"
+ZERO_CACHE_URL="${VITE_ZERO_CACHE_URL:-http://localhost:4848}"
 
 declare -a CHILD_PIDS=()
 declare -a CHILD_NAMES=()
@@ -53,6 +54,18 @@ load_env_file "${APP_DIR}/.env"
 load_env_file "${APP_DIR}/.env.local"
 
 export RECEIPT_REPO_KEY="${RECEIPT_REPO_KEY:-receiptfactory}"
+
+# The browser talks to the app on port 3000, but Zero still needs its local
+# sync cache process for live queries and mutations. Starting it here keeps the
+# app-level dev command aligned with the documented root dev environment.
+(
+  cd "${APP_DIR}"
+  exec bun run zero-cache
+) &
+zero_cache_pid=$!
+CHILD_PIDS+=("${zero_cache_pid}")
+CHILD_NAMES+=("zero cache")
+
 export PORT="${RECEIPT_PORT}"
 
 # The Start app remains the only browser entrypoint. Receipt still runs as a
@@ -68,6 +81,7 @@ CHILD_NAMES+=("receipt runtime")
 
 unset PORT
 export RECEIPT_SERVER_URL="${RECEIPT_SERVER_URL:-http://localhost:${RECEIPT_PORT}}"
+export VITE_ZERO_CACHE_URL="${ZERO_CACHE_URL}"
 
 (
   cd "${APP_DIR}"
