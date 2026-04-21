@@ -249,7 +249,7 @@ export const capabilityDescriptions = {
   "jobs.list": '{"limit"?: number, "status"?: string, "includeCompleted"?: boolean} — List recent child jobs for the current session.',
   "repo.status": '{} — Read control-plane git state for the current workspace: HEAD baseHash, branch, dirty/clean state, and a bounded git status --porcelain summary.',
   "codex.logs": '{"jobId"?: string} — Inspect Codex child logs and artifact paths for the current session. Without jobId, use the latest Codex child.',
-  "codex.status": '{"jobId"?: string, "limit"?: number, "includeCompleted"?: boolean, "waitForChangeMs"?: number} — Inspect Codex child jobs for the current session. With waitForChangeMs, block briefly until state or logs change.',
+  "codex.status": '{"jobId"?: string, "limit"?: number, "includeCompleted"?: boolean, "waitForChangeMs"?: number} — Inspect Codex child jobs for the current session. With waitForChangeMs, block until the active child reaches a terminal state or the wait expires.',
   "codex.run": '{"prompt": string, "timeoutMs"?: number} — Queue one read-only Codex child probe for repo inspection or evidence-gathering. If a Codex child is already queued/running for this session, reuse it instead of spawning another.',
   "profile.handoff": '{"profileId": string, "reason": string, "goal": string, "currentState": string, "doneWhen": string, "evidence"?: string[], "blockers"?: string[], "objectiveId"?: string, "chatId"?: string} — Hand the conversation or objective off to another allowed Factory profile with a structured engineer handoff and queue the continuation explicitly.',
   "job.control": '{"jobId": string, "command": "abort", "reason"?: string} — Abort a running child job.',

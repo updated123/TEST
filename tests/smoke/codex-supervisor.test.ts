@@ -601,6 +601,103 @@ test("codex supervisor can poll a completed codex child and then finalize", asyn
   }
 });
 
+test("codex supervisor finalizes from codex.status when a child reaches terminal state during wait", async () => {
+  const dir = await mkTmp("receipt-codex-supervisor-terminal-child-wait");
+  const dataDir = path.join(dir, "data");
+  const workspaceRoot = path.join(dir, "workspace");
+
+  await fs.mkdir(dataDir, { recursive: true });
+  await fs.mkdir(workspaceRoot, { recursive: true });
+
+  const runtime = mkAgentRuntime(dataDir);
+  const jobRuntime = mkJobRuntime(dataDir);
+  const queue = sqliteQueue({ runtime: jobRuntime, stream: "jobs" });
+  const memoryTools = mkMemoryTools();
+  const delegationTools = mkDelegationTools();
+
+  let structuredCalls = 0;
+  const result = await runCodexSupervisor({
+    stream: "agents/agent",
+    runId: "terminal_child_wait",
+    problem: "Launch Codex, wait for the child, and return its answer.",
+    config: {
+      maxIterations: 3,
+      maxToolOutputChars: 4000,
+      memoryScope: "agent",
+      workspace: ".",
+    },
+    runtime,
+    prompts: promptTemplate,
+    llmText: async () => "unused",
+    llmStructured: async () => {
+      structuredCalls += 1;
+      if (structuredCalls === 1) {
+        return {
+          parsed: {
+            thought: "launch codex first",
+            action: {
+              type: "tool",
+              name: "codex.run",
+              input: JSON.stringify({ prompt: "Collect billing insights and return them." }),
+              text: null,
+            },
+          },
+          raw: "",
+        };
+      }
+      if (structuredCalls === 2) {
+        const leased = await queue.leaseNext({ workerId: "tester", leaseMs: 30_000, agentId: "codex" });
+        expect(leased?.agentId).toBe("codex");
+        if (leased) {
+          setTimeout(() => {
+            void queue.complete(leased.id, "tester", {
+              status: "completed",
+              summary: "Codex collected billing insights.",
+              lastMessage: "Billing insight: ECS is the top 30-day AWS cost driver.",
+              changedFiles: [],
+            });
+          }, 100);
+        }
+        return {
+          parsed: {
+            thought: "wait for the child to finish",
+            action: {
+              type: "tool",
+              name: "codex.status",
+              input: JSON.stringify({ waitForChangeMs: 2_000 }),
+              text: null,
+            },
+          },
+          raw: "",
+        };
+      }
+      throw new Error("supervisor should not need another model call after codex.status returns a completed child");
+    },
+    model: "test-model",
+    apiReady: true,
+    memoryTools,
+    delegationTools,
+    workspaceRoot,
+    queue,
+    dataDir,
+  });
+
+  try {
+    const chain = await runtime.chain("agents/agent/runs/terminal_child_wait");
+    const statusObservation = chain.find((receipt): receipt is typeof receipt & { body: Extract<AgentEvent, { type: "tool.observed" }> } =>
+      receipt.body.type === "tool.observed" && receipt.body.tool === "codex.status"
+    );
+
+    expect(result.status).toBe("completed");
+    expect(result.finalResponse).toContain("ECS is the top 30-day AWS cost driver");
+    expect(structuredCalls).toBe(2);
+    expect(statusObservation?.body.output ?? "").toContain('"terminal": true');
+    expect(statusObservation?.body.output ?? "").toContain('"status": "completed"');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("codex supervisor can inspect direct codex child logs and artifact paths", async () => {
   const dir = await mkTmp("receipt-codex-supervisor-logs");
   const dataDir = path.join(dir, "data");

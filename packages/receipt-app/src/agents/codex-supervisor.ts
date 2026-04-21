@@ -75,6 +75,11 @@ const asRecord = (value: unknown): Record<string, unknown> | undefined =>
     ? value as Record<string, unknown>
     : undefined;
 
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
 const unique = (values: ReadonlyArray<string>): ReadonlyArray<string> =>
   [...new Set(values.filter((value) => value.trim().length > 0))];
 
@@ -129,6 +134,66 @@ const codexJobSnapshot = async (job: QueueJob, dataDir?: string): Promise<Record
     stdoutTail: artifactSnapshot.stdoutTail ?? base.stdoutTail,
     stderrTail: artifactSnapshot.stderrTail ?? base.stderrTail,
   };
+};
+
+const isActiveCodexStatusSnapshot = (snapshot: Record<string, unknown>): boolean =>
+  Number(snapshot.activeCount ?? 0) > 0;
+
+const waitForCodexTerminalSnapshot = async (
+  initial: Record<string, unknown>,
+  waitMs: number,
+  snapshot: () => Promise<Record<string, unknown>>,
+): Promise<{
+  readonly value: Record<string, unknown>;
+  readonly waitedMs: number;
+  readonly changed: boolean;
+  readonly terminal: boolean;
+}> => {
+  if (waitMs <= 0 || !isActiveCodexStatusSnapshot(initial)) {
+    return {
+      value: initial,
+      waitedMs: 0,
+      changed: false,
+      terminal: !isActiveCodexStatusSnapshot(initial),
+    };
+  }
+
+  const startedAt = Date.now();
+  const initialFingerprint = JSON.stringify(initial);
+  let current = initial;
+
+  // Codex child jobs are asynchronous workers. When the supervisor has already
+  // launched one, keep the wait inside this tool until the child reaches a
+  // terminal state instead of asking the model to keep polling.
+  while (Date.now() - startedAt < waitMs) {
+    const remaining = waitMs - (Date.now() - startedAt);
+    await sleep(Math.min(1_000, Math.max(50, remaining)));
+    current = await snapshot();
+
+    if (!isActiveCodexStatusSnapshot(current)) {
+      return {
+        value: current,
+        waitedMs: Date.now() - startedAt,
+        changed: JSON.stringify(current) !== initialFingerprint,
+        terminal: true,
+      };
+    }
+  }
+
+  return {
+    value: current,
+    waitedMs: Date.now() - startedAt,
+    changed: JSON.stringify(current) !== initialFingerprint,
+    terminal: false,
+  };
+};
+
+const completedCodexFinalText = (payload: Record<string, unknown>): string | undefined => {
+  const latest = asRecord(payload.latest);
+  if (asString(latest?.status) !== "completed") return undefined;
+  return asString(latest?.lastMessage)
+    ?? asString(latest?.summary)
+    ?? asString(latest?.stdoutTail);
 };
 
 const jobMatchesSupervisor = (
@@ -227,7 +292,7 @@ const createCodexStatusTool = (input: {
   readonly dataDir?: string;
 }): AgentToolExecutor =>
   async (toolInput) => {
-    const waitForChangeMs = clampWaitMs(toolInput.waitForChangeMs);
+    const waitForChangeMs = clampWaitMs(toolInput.waitForChangeMs, 180_000);
     const buildStatus = async (): Promise<Record<string, unknown>> => {
       const jobId = asString(toolInput.jobId);
       if (jobId) {
@@ -269,20 +334,35 @@ const createCodexStatusTool = (input: {
     };
     const initial = await buildStatus();
     const waited = waitForChangeMs > 0 && Number(initial.activeCount ?? 0) > 0
-      ? await waitForSnapshotChange(initial, waitForChangeMs, buildStatus)
-      : { value: initial, waitedMs: 0, changed: false };
+      ? await waitForCodexTerminalSnapshot(initial, waitForChangeMs, buildStatus)
+      : {
+        value: initial,
+        waitedMs: 0,
+        changed: false,
+        terminal: !isActiveCodexStatusSnapshot(initial),
+      };
     const payload = waited.waitedMs > 0
-      ? { ...waited.value, waitedMs: waited.waitedMs, changed: waited.changed }
+      ? {
+        waitedMs: waited.waitedMs,
+        changed: waited.changed,
+        terminal: waited.terminal,
+        ...waited.value,
+      }
       : waited.value;
     const snapshots = Array.isArray(payload.jobs)
       ? payload.jobs as ReadonlyArray<Record<string, unknown>>
       : [];
+    const finalText = waited.waitedMs > 0 && waited.terminal
+      ? completedCodexFinalText(payload)
+      : undefined;
     return {
       output: JSON.stringify(payload, null, 2),
       summary: snapshots[0]
         ? `codex ${String(snapshots[0].jobId)}: ${String(snapshots[0].status)}${waited.waitedMs > 0 ? ` after waiting ${waited.waitedMs}ms` : ""}`
         : "0 codex jobs",
-      pauseBudget: waited.waitedMs > 0 && waited.changed === false,
+      pauseBudget: waited.waitedMs > 0 && !waited.terminal,
+      finalText,
+      finalNote: finalText ? `codex child ${String(snapshots[0]?.jobId ?? "")} completed` : undefined,
     };
   };
 

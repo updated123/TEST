@@ -20,22 +20,29 @@ const config = defineConfig(({ command }) => {
      */
     envPrefix: ['VITE_', 'ENABLE_'],
     resolve: {
-      alias: {
+      alias: [
         // Mermaid imports `dayjs` as an ESM default. The package's main entry is
         // a UMD file, which Vite may serve directly in dev and then reject as
-        // missing a default export when Streamdown loads Mermaid lazily.
-        dayjs: fileURLToPath(
-          new URL('../../node_modules/dayjs/esm/index.js', import.meta.url),
-        ),
+        // missing a default export when Streamdown loads Mermaid lazily. Match
+        // only the bare package so dayjs/plugin/* subpaths keep working.
+        {
+          find: /^dayjs$/,
+          replacement: fileURLToPath(
+            new URL('../../node_modules/dayjs/esm/index.js', import.meta.url),
+          ),
+        },
         // Mermaid imports a named export from @braintree/sanitize-url, but the
         // package only publishes CommonJS. Keep dev lazy chunks on ESM.
-        '@braintree/sanitize-url': fileURLToPath(
-          new URL(
-            './src/lib/frontend/streamdown/sanitize-url-esm.ts',
-            import.meta.url,
+        {
+          find: '@braintree/sanitize-url',
+          replacement: fileURLToPath(
+            new URL(
+              './src/lib/frontend/streamdown/sanitize-url-esm.ts',
+              import.meta.url,
+            ),
           ),
-        ),
-      },
+        },
+      ],
       dedupe: [
         '@rocicorp/zero',
         '@rocicorp/zero/react',
