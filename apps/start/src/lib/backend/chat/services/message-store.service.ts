@@ -26,6 +26,7 @@ import { makeFinalizeAssistantMessageOperation } from './message-store/operation
 import { makeLoadThreadMessagesOperation } from './message-store/operations/load-thread-messages'
 import { makePrepareEditOperation } from './message-store/operations/prepare-edit'
 import { makePrepareRegenerationOperation } from './message-store/operations/prepare-regeneration'
+import { makeStartAssistantMessageOperation } from './message-store/operations/start-assistant-message'
 
 /**
  * Message persistence adapter backed by Zero + upstream Postgres.
@@ -113,6 +114,21 @@ export type MessageStoreServiceShape = {
     readonly generationAnalytics?: PersistedGenerationAnalytics
     readonly requestId: string
   }) => Effect.Effect<void, MessagePersistenceError>
+  readonly startAssistantMessage: (input: {
+    readonly threadDbId: string
+    readonly threadModel: string
+    readonly threadId: string
+    readonly userId: string
+    readonly assistantMessageId: string
+    readonly parentMessageId?: string
+    readonly branchAnchorMessageId?: string
+    readonly regenSourceMessageId?: string
+    readonly initialContent: string
+    readonly modelParams?: {
+      readonly reasoningEffort?: AiReasoningEffort
+    }
+    readonly requestId: string
+  }) => Effect.Effect<void, MessagePersistenceError>
 }
 
 export class MessageStoreService extends ServiceMap.Service<
@@ -145,6 +161,9 @@ export class MessageStoreService extends ServiceMap.Service<
         prepareRegeneration: makePrepareRegenerationOperation({ zeroDatabase }),
         prepareEdit: makePrepareEditOperation({ zeroDatabase }),
         finalizeAssistantMessage: makeFinalizeAssistantMessageOperation({
+          sql,
+        }),
+        startAssistantMessage: makeStartAssistantMessageOperation({
           sql,
         }),
       }
@@ -327,6 +346,40 @@ export class MessageStoreService extends ServiceMap.Service<
         Effect.fail(
           new MessagePersistenceError({
             message: 'Failed to finalize assistant message',
+            requestId,
+            threadId,
+            cause: String(error),
+          }),
+        ),
+      ),
+    ),
+
+  startAssistantMessage: ({
+    threadId,
+    assistantMessageId,
+    initialContent,
+    requestId,
+  }) =>
+    Effect.sync(() => {
+      const existing = getMemoryState().messages.get(threadId)
+      if (!existing) {
+        throw new Error('missing thread message store')
+      }
+      const target = existing.find((message) => message.id === assistantMessageId)
+      if (target) {
+        target.parts = [{ type: 'text', text: initialContent }]
+        return
+      }
+      existing.push({
+        id: assistantMessageId,
+        role: 'assistant',
+        parts: [{ type: 'text', text: initialContent }],
+      })
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.fail(
+          new MessagePersistenceError({
+            message: 'Failed to start assistant message',
             requestId,
             threadId,
             cause: String(error),

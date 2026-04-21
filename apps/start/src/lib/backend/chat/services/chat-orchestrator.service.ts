@@ -699,6 +699,7 @@ export class ChatOrchestratorService extends ServiceMap.Service<
               readonly providerMetadata: Promise<unknown>
             }
           } = {}
+          let receiptAsyncQueued = false
 
           const cleanupActiveStream = () => {
             if (streamCleanedUp) return
@@ -895,6 +896,18 @@ export class ChatOrchestratorService extends ServiceMap.Service<
                 responseMessage,
               )
 
+              if (receiptAsyncQueued) {
+                if (wideEvent) {
+                  setWideEventContext(wideEvent, {
+                    stream: { aborted: isAborted, activePhase: 'deferred' },
+                  })
+                  finalizeWideEventSuccess(wideEvent, { status: 202 })
+                  await Effect.runPromise(drainWideEvent(wideEvent)).catch(() => undefined)
+                }
+                cleanupActiveStream()
+                return
+              }
+
               const ok = assistantBuffer.text.length > 0
               const persistedGeneration = await Promise.all([
                 streamMetrics.current?.totalUsage ?? Promise.resolve(undefined),
@@ -1017,6 +1030,37 @@ export class ChatOrchestratorService extends ServiceMap.Service<
                   threadId,
                 }),
               )
+            },
+            onAsyncQueued: async ({ initialContent }) => {
+              receiptAsyncQueued = true
+              await Effect.runPromise(
+                messageStore.startAssistantMessage({
+                  threadDbId: threadAccess.dbId,
+                  threadModel: modelResolution.modelId,
+                  threadId,
+                  userId,
+                  assistantMessageId,
+                  parentMessageId: assistantParentMessageId,
+                  branchAnchorMessageId: assistantParentMessageId,
+                  regenSourceMessageId,
+                  initialContent,
+                  modelParams: {
+                    reasoningEffort: modelResolution.reasoningEffort,
+                  },
+                  requestId,
+                }),
+              )
+            },
+            onAsyncSettled: async ({ ok, finalContent, errorMessage }) => {
+              assistantBuffer.text = finalContent
+              assistantBuffer.reasoning = ''
+              await finalizeAssistant({
+                ok,
+                errorMessage: ok ? undefined : errorMessage,
+                errorCode: ok ? undefined : ChatErrorCode.Unknown,
+                errorI18nKey: ok ? undefined : ChatErrorI18nKey.Unknown,
+              })
+              cleanupActiveStream()
             },
             headers: {
               'Content-Encoding': 'none',

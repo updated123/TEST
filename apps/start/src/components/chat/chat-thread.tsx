@@ -175,7 +175,9 @@ export function ChatThread() {
       status,
     })
 
-  const isStreaming = status === 'submitted' || status === 'streaming'
+  const isTransportStreaming = status === 'submitted' || status === 'streaming'
+  const isReceiptRuntimeActive = runtimeStatusLine?.tone === 'muted'
+  const isStreaming = isTransportStreaming || isReceiptRuntimeActive
   const lastMessage = messages.at(-1)
   const lastAssistantMessage =
     lastMessage?.role === 'assistant' ? lastMessage : undefined
