@@ -129,6 +129,9 @@ const isTerminalJobStatus = (status: string | undefined): boolean =>
 const isContinuationNotice = (value: string | undefined): boolean =>
   /\bcontinu(?:e|ing|ed)\s+automatically\b/i.test(value ?? '')
 
+const isPlainContinuationProgress = (value: string | undefined): boolean =>
+  /^\s*(?:receipt\s+)?continu(?:e|ing|ed)\s+automatically\b/i.test(value ?? '')
+
 const isAbortError = (error: unknown): boolean =>
   error instanceof Error &&
   (error.name === 'AbortError' || error.message.toLowerCase().includes('aborted'))
@@ -317,6 +320,7 @@ const formatReceiptProgressEvent = (
       const status = asString(body.status)
       if (!status || status === 'running') return undefined
       const note = compactProgressLine(asString(body.note), 180)
+      if (status === 'completed' && isPlainContinuationProgress(note)) return undefined
       return note ? `Receipt run ${status}: ${note}` : `Receipt run ${status}.`
     }
     case 'iteration.started':
@@ -702,13 +706,6 @@ const waitForReceiptJob = async (input: {
     const followUpJobId = effectiveJob.result?.followUpJobId?.trim()
 
     if (followUpJobId) {
-      const followUpRunId = effectiveJob.result?.followUpRunId?.trim()
-      input.onProgress?.(
-        followUpRunId
-          ? `Receipt continued automatically as ${followUpRunId}.`
-          : `Receipt continued automatically as ${followUpJobId}.`,
-        effectiveJob,
-      )
       currentJobId = followUpJobId
       continue
     }
@@ -821,7 +818,7 @@ const subscribeToReceiptJobProgress = async (input: {
     if (followUpRunId) trackedRunIds.add(followUpRunId)
 
     const summary = summarizeReceiptJobProgress(job)
-    if (summary && summary !== lastSummary) {
+    if (summary && summary !== lastSummary && !isPlainContinuationProgress(summary)) {
       lastSummary = summary
       input.onProgress(summary, job)
     }
