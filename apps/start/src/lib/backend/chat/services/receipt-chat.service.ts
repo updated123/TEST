@@ -78,8 +78,12 @@ type ReceiptJob = {
   readonly lastError?: string
 }
 
-type AwsEc2RequestOptions = {
+type AwsRequestOptions = {
   readonly region: string
+  readonly profile?: string
+}
+
+type AwsS3RequestOptions = {
   readonly profile?: string
 }
 
@@ -92,6 +96,11 @@ type AwsEc2InstanceRow = {
   readonly PrivateIp?: string | null
   readonly PublicIp?: string | null
   readonly LaunchTime?: string | null
+}
+
+type AwsS3BucketRow = {
+  readonly Name?: string | null
+  readonly CreationDate?: string | null
 }
 
 const isTerminalJobStatus = (status: string | undefined): boolean =>
@@ -167,6 +176,15 @@ const shouldUseAwsEc2InventoryFastPath = (
     /\b(?:ec2|instances?)\b/.test(normalized)
 }
 
+const shouldUseAwsS3InventoryFastPath = (
+  userText: string | undefined,
+): boolean => {
+  const normalized = userText?.toLowerCase() ?? ''
+  if (!normalized.trim()) return false
+  return /\b(?:show|list|display|get|fetch|describe)\b/.test(normalized) &&
+    /\b(?:s3|buckets?)\b/.test(normalized)
+}
+
 const extractAwsRegion = (userText: string | undefined): string | undefined =>
   userText?.match(AWS_REGION_PATTERN)?.[0]
 
@@ -175,7 +193,7 @@ const extractAwsProfile = (userText: string | undefined): string | undefined =>
 
 const resolveAwsRequestOptions = async (
   userText: string | undefined,
-): Promise<AwsEc2RequestOptions> => {
+): Promise<AwsRequestOptions> => {
   const explicitRegion = extractAwsRegion(userText)
   const envRegion = process.env.AWS_REGION?.trim() ||
     process.env.AWS_DEFAULT_REGION?.trim()
@@ -201,6 +219,12 @@ const resolveAwsRequestOptions = async (
   }
 }
 
+const resolveAwsS3RequestOptions = (
+  userText: string | undefined,
+): AwsS3RequestOptions => ({
+  profile: extractAwsProfile(userText),
+})
+
 const escapeMarkdownTableCell = (value: string | null | undefined): string => {
   const normalized = value?.replace(/\s+/g, ' ').trim()
   if (!normalized) return '-'
@@ -209,7 +233,7 @@ const escapeMarkdownTableCell = (value: string | null | undefined): string => {
 
 const formatEc2InstancesMarkdown = (input: {
   readonly instances: readonly AwsEc2InstanceRow[]
-  readonly options: AwsEc2RequestOptions
+  readonly options: AwsRequestOptions
 }): string => {
   const profileSuffix = input.options.profile
     ? ` using profile **${input.options.profile}**`
@@ -235,6 +259,32 @@ const formatEc2InstancesMarkdown = (input: {
     '',
     '| InstanceId | Name | State | Type | AZ | Private IP | Public IP | LaunchTime |',
     '|---|---|---|---|---|---|---|---|',
+    ...rows.map((row) => `| ${row} |`),
+  ].join('\n')
+}
+
+const formatS3BucketsMarkdown = (input: {
+  readonly buckets: readonly AwsS3BucketRow[]
+  readonly options: AwsS3RequestOptions
+}): string => {
+  const profileSuffix = input.options.profile
+    ? ` using profile **${input.options.profile}**`
+    : ''
+
+  if (input.buckets.length === 0) {
+    return `No S3 buckets found${profileSuffix}.`
+  }
+
+  const rows = input.buckets.map((bucket) => [
+    bucket.CreationDate,
+    bucket.Name,
+  ].map(escapeMarkdownTableCell).join(' | '))
+
+  return [
+    `Here’s the S3 bucket list${profileSuffix}. Total: **${input.buckets.length}**`,
+    '',
+    '| CreationDate | Name |',
+    '|---|---|',
     ...rows.map((row) => `| ${row} |`),
   ].join('\n')
 }
@@ -270,6 +320,38 @@ const describeEc2Instances = async (
   }
   return formatEc2InstancesMarkdown({
     instances: parsed as AwsEc2InstanceRow[],
+    options,
+  })
+}
+
+/**
+ * S3 bucket listing is another simple read-only inventory request. Returning a
+ * Markdown table here avoids exposing AWS CLI's ASCII table format, which the
+ * chat renderer correctly treats as plain text rather than a rich table.
+ */
+const listS3Buckets = async (
+  userText: string | undefined,
+): Promise<string> => {
+  const options = resolveAwsS3RequestOptions(userText)
+  const args = [
+    ...(options.profile ? ['--profile', options.profile] : []),
+    's3api',
+    'list-buckets',
+    '--query',
+    'Buckets[].{Name:Name,CreationDate:CreationDate}',
+    '--output',
+    'json',
+  ]
+  const { stdout } = await execFileAsync('aws', args, {
+    timeout: AWS_CLI_TIMEOUT_MS,
+    maxBuffer: AWS_CLI_MAX_BUFFER,
+  })
+  const parsed = JSON.parse(stdout) as unknown
+  if (!Array.isArray(parsed)) {
+    throw new Error('AWS CLI returned an unexpected S3 payload')
+  }
+  return formatS3BucketsMarkdown({
+    buckets: parsed as AwsS3BucketRow[],
     options,
   })
 }
@@ -405,7 +487,17 @@ const waitForReceiptJob = async (input: {
       continue
     }
 
-    return job
+    if (isContinuationNotice(effectiveJob.result?.finalResponse)) {
+      input.onProgress?.(
+        compactProgressLine(effectiveJob.result?.finalResponse) ??
+          'Receipt continued automatically; waiting for the final response.',
+        effectiveJob,
+      )
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+      continue
+    }
+
+    return effectiveJob
   }
 
   throw new Error('Receipt supervisor exceeded the continuation limit')
@@ -599,6 +691,17 @@ export class ReceiptChatService extends ServiceMap.Service<
                     return
                   }
 
+                  if (shouldUseAwsS3InventoryFastPath(userText)) {
+                    writeProgress({
+                      text: 'Running AWS S3 inventory directly.',
+                      tone: 'muted',
+                      status: 'running',
+                      updatedAt: Date.now(),
+                    })
+                    writeFinalResponse(await listS3Buckets(userText))
+                    return
+                  }
+
                   const enqueueResponse = await fetchJson<{
                     readonly ok: boolean
                     readonly job: {
@@ -743,8 +846,11 @@ export class ReceiptChatService extends ServiceMap.Service<
 export const __receiptChatInternals = {
   buildReceiptProblem,
   describeEc2Instances,
+  formatS3BucketsMarkdown,
   formatEc2InstancesMarkdown,
+  listS3Buckets,
   shouldUseAwsEc2InventoryFastPath,
+  shouldUseAwsS3InventoryFastPath,
   waitForReceiptJob,
   resolveReceiptServerUrl,
   MAX_JOB_WAIT_TIMEOUT_MS,

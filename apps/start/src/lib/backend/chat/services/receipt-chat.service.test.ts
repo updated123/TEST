@@ -20,6 +20,22 @@ describe('ReceiptChatService internals', () => {
     ).toBe(false)
   })
 
+  it('detects simple S3 inventory requests for the deterministic fast path', () => {
+    expect(
+      __receiptChatInternals.shouldUseAwsS3InventoryFastPath(
+        'show me list of s3 in a table',
+      ),
+    ).toBe(true)
+    expect(
+      __receiptChatInternals.shouldUseAwsS3InventoryFastPath('list buckets'),
+    ).toBe(true)
+    expect(
+      __receiptChatInternals.shouldUseAwsS3InventoryFastPath(
+        'what is s3 used for?',
+      ),
+    ).toBe(false)
+  })
+
   it('formats EC2 results as a Markdown table with escaped cells', () => {
     const markdown = __receiptChatInternals.formatEc2InstancesMarkdown({
       options: {
@@ -48,6 +64,28 @@ describe('ReceiptChatService internals', () => {
     )
     expect(markdown).toContain(
       '| i-123 | api \\| primary | running | t3.micro | us-east-1a | 10.0.0.1 | - | 2026-04-21T01:02:03+00:00 |',
+    )
+  })
+
+  it('formats S3 results as a Markdown table with escaped cells', () => {
+    const markdown = __receiptChatInternals.formatS3BucketsMarkdown({
+      options: {
+        profile: 'default',
+      },
+      buckets: [
+        {
+          CreationDate: '2025-06-07T16:49:02+00:00',
+          Name: 'logs | archive',
+        },
+      ],
+    })
+
+    expect(markdown).toContain(
+      'Here’s the S3 bucket list using profile **default**. Total: **1**',
+    )
+    expect(markdown).toContain('| CreationDate | Name |')
+    expect(markdown).toContain(
+      '| 2025-06-07T16:49:02+00:00 | logs \\| archive |',
     )
   })
 
