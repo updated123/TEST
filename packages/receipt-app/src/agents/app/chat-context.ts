@@ -49,6 +49,15 @@ const normalizeForGrouping = (value: string): string =>
 const asString = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 
+/**
+ * Continuation finals are lifecycle markers emitted when a run exhausts its
+ * iteration budget and immediately queues the next run. They should feed live
+ * status UI, but they are not assistant answers and must not be projected into
+ * persisted chat history.
+ */
+const isContinuationFinalText = (value: string): boolean =>
+  /\bcontinu(?:e|ing|ed)\s+automatically\b/i.test(value);
+
 const toSourceRef = (receipt: AppChatContextReceiptLike): FactoryChatContextSourceRef => ({
   stream: receipt.stream,
   eventType: receipt.eventType ?? receipt.body.type,
@@ -189,6 +198,7 @@ export const projectAppChatContextFromReceipts = (input: {
     if (receipt.body.type !== "response.finalized") continue;
     const text = receipt.body.content.trim();
     if (!text) continue;
+    if (isContinuationFinalText(text)) continue;
     const key = `${receipt.body.runId}:assistant:${normalizeForGrouping(text)}`;
     const existing = messages.get(key);
     if (existing) {

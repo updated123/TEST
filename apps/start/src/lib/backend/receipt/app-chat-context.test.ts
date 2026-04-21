@@ -133,4 +133,82 @@ describe('app chat context projection', () => {
       },
     ])
   })
+
+  it('keeps automatic continuation notices out of projected conversation history', () => {
+    const sessionStream = 'apps/start/repo123/app-chat/sessions/thread-1'
+    const runStream = `${sessionStream}/runs/run-1`
+    const projection = projectAppChatContextFromReceipts({
+      sessionStream,
+      receipts: [
+        {
+          stream: sessionStream,
+          ts: 10,
+          hash: 'hash-user',
+          globalSeq: 1,
+          body: {
+            type: 'problem.set',
+            runId: 'run-1',
+            problem: 'Check billing for the last three months',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 20,
+          hash: 'hash-continuation-final',
+          globalSeq: 2,
+          body: {
+            type: 'response.finalized',
+            runId: 'run-1',
+            content:
+              'Reached the current iteration slice. Continuing automatically as run_next with a 10-step budget.\n\nLive updates will continue on the follow-up run.',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 21,
+          hash: 'hash-continued',
+          globalSeq: 3,
+          body: {
+            type: 'run.continued',
+            runId: 'run-1',
+            agentId: 'orchestrator',
+            nextRunId: 'run_next',
+            nextJobId: 'job_next',
+            previousMaxIterations: 4,
+            nextMaxIterations: 10,
+            continuationDepth: 1,
+            summary:
+              'Reached the current iteration slice. Continuing automatically as run_next with a 10-step budget.',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 30,
+          hash: 'hash-final',
+          globalSeq: 4,
+          body: {
+            type: 'response.finalized',
+            runId: 'run_next',
+            content: 'Billing for the last three months is available.',
+          },
+        },
+        {
+          stream: runStream,
+          ts: 30,
+          hash: 'hash-final-run',
+          globalSeq: 5,
+          body: {
+            type: 'response.finalized',
+            runId: 'run_next',
+            content: 'Billing for the last three months is available.',
+          },
+        },
+      ],
+    })
+
+    expect(projection?.conversation.map((message) => message.text)).toEqual([
+      'Check billing for the last three months',
+      'Billing for the last three months is available.',
+    ])
+  })
 })

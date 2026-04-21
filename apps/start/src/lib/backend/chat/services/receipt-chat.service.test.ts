@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { __receiptChatInternals } from './receipt-chat.service'
 
 describe('ReceiptChatService internals', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it('detects simple EC2 inventory requests for the deterministic fast path', () => {
     expect(
       __receiptChatInternals.shouldUseAwsEc2InventoryFastPath(
@@ -82,5 +86,47 @@ describe('ReceiptChatService internals', () => {
         userText: 'show me list of ec2',
       }),
     ).toContain('do not start Factory objectives')
+  })
+
+  it('reconnects when Receipt wait loses a transient socket connection', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(
+        new Error(
+          'The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()',
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: 'job-1',
+            status: 'completed',
+            result: {
+              finalResponse: 'Done.',
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+            },
+          },
+        ),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    const progress: string[] = []
+
+    const job = await __receiptChatInternals.waitForReceiptJob({
+      serverUrl: 'http://receipt.local',
+      initialJobId: 'job-1',
+      reconnectDelayMs: 0,
+      onProgress: (summary) => progress.push(summary),
+    })
+
+    expect(job.status).toBe('completed')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(progress).toContain(
+      'Receipt runtime connection interrupted; reconnecting to the job.',
+    )
   })
 })

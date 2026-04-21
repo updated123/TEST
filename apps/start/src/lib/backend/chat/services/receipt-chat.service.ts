@@ -102,6 +102,48 @@ const isTerminalJobStatus = (status: string | undefined): boolean =>
 const isContinuationNotice = (value: string | undefined): boolean =>
   /\bcontinu(?:e|ing|ed)\s+automatically\b/i.test(value ?? '')
 
+const isAbortError = (error: unknown): boolean =>
+  error instanceof Error &&
+  (error.name === 'AbortError' || error.message.toLowerCase().includes('aborted'))
+
+/**
+ * In dev the Receipt watcher can restart while the web server is waiting on a
+ * job. The job is durable, so transient socket closures should reconnect to the
+ * same job instead of surfacing as a failed chat response.
+ */
+const isRetryableReceiptConnectionError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase()
+  return message.includes('socket connection was closed') ||
+    message.includes('connection was closed') ||
+    message.includes('connection reset') ||
+    message.includes('econnreset') ||
+    message.includes('fetch failed') ||
+    message.includes('terminated') ||
+    message.includes('und_err_socket')
+}
+
+const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (ms <= 0) {
+      resolve()
+      return
+    }
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'))
+      return
+    }
+
+    const timeout = setTimeout(() => {
+      signal?.removeEventListener('abort', abort)
+      resolve()
+    }, ms)
+    const abort = () => {
+      clearTimeout(timeout)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+  })
+
 const compactProgressLine = (
   value: string | undefined,
   max = 220,
@@ -385,15 +427,21 @@ const waitForReceiptJobFollowUp = async (input: {
   readonly serverUrl: string
   readonly jobId: string
   readonly abortSignal?: AbortSignal
+  readonly reconnectDelayMs?: number
 }): Promise<ReceiptJob | undefined> => {
   const deadline = Date.now() + 10_000
   while (Date.now() < deadline) {
-    const job = await fetchJson<ReceiptJob>({
-      url: `${input.serverUrl}/jobs/${encodeURIComponent(input.jobId)}`,
-      init: { signal: input.abortSignal },
-    })
-    if (job.result?.followUpJobId?.trim()) return job
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    try {
+      const job = await fetchJson<ReceiptJob>({
+        url: `${input.serverUrl}/jobs/${encodeURIComponent(input.jobId)}`,
+        init: { signal: input.abortSignal },
+      })
+      if (job.result?.followUpJobId?.trim()) return job
+    } catch (error) {
+      if (input.abortSignal?.aborted || isAbortError(error)) throw error
+      if (!isRetryableReceiptConnectionError(error)) throw error
+    }
+    await sleep(input.reconnectDelayMs ?? 500, input.abortSignal)
   }
   return undefined
 }
@@ -403,6 +451,7 @@ const waitForReceiptJob = async (input: {
   readonly initialJobId: string
   readonly abortSignal?: AbortSignal
   readonly onProgress?: (summary: string, job: ReceiptJob) => void
+  readonly reconnectDelayMs?: number
 }): Promise<ReceiptJob> => {
   let currentJobId = input.initialJobId
   const startedAt = Date.now()
@@ -412,12 +461,27 @@ const waitForReceiptJob = async (input: {
       throw new Error('Receipt supervisor exceeded the maximum wait time')
     }
 
-    const job = await fetchJson<ReceiptJob>({
-      url: `${input.serverUrl}/jobs/${encodeURIComponent(currentJobId)}/wait?timeoutMs=${DEFAULT_JOB_WAIT_TIMEOUT_MS}`,
-      init: {
-        signal: input.abortSignal,
-      },
-    })
+    let job: ReceiptJob
+    try {
+      job = await fetchJson<ReceiptJob>({
+        url: `${input.serverUrl}/jobs/${encodeURIComponent(currentJobId)}/wait?timeoutMs=${DEFAULT_JOB_WAIT_TIMEOUT_MS}`,
+        init: {
+          signal: input.abortSignal,
+        },
+      })
+    } catch (error) {
+      if (input.abortSignal?.aborted || isAbortError(error)) throw error
+      if (!isRetryableReceiptConnectionError(error)) throw error
+      input.onProgress?.(
+        'Receipt runtime connection interrupted; reconnecting to the job.',
+        {
+          id: currentJobId,
+          status: 'running',
+        },
+      )
+      await sleep(input.reconnectDelayMs ?? 1_000, input.abortSignal)
+      continue
+    }
 
     if (!isTerminalJobStatus(job.status)) {
       continue
@@ -429,6 +493,7 @@ const waitForReceiptJob = async (input: {
         serverUrl: input.serverUrl,
         jobId: currentJobId,
         abortSignal: input.abortSignal,
+        reconnectDelayMs: input.reconnectDelayMs,
       })
       : undefined
     const effectiveJob = refreshedContinuation ?? job
