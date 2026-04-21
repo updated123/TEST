@@ -27,6 +27,14 @@ const config = defineConfig(({ command }) => {
         dayjs: fileURLToPath(
           new URL('../../node_modules/dayjs/esm/index.js', import.meta.url),
         ),
+        // Mermaid imports a named export from @braintree/sanitize-url, but the
+        // package only publishes CommonJS. Keep dev lazy chunks on ESM.
+        '@braintree/sanitize-url': fileURLToPath(
+          new URL(
+            './src/lib/frontend/streamdown/sanitize-url-esm.ts',
+            import.meta.url,
+          ),
+        ),
       },
       dedupe: [
         '@rocicorp/zero',
