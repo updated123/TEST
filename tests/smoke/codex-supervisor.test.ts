@@ -563,18 +563,7 @@ test("codex supervisor can poll a completed codex child and then finalize", asyn
           raw: "",
         };
       }
-      return {
-        parsed: {
-          thought: "finalize after the child is done",
-          action: {
-            type: "final",
-            name: null,
-            input: "{}",
-            text: "Codex completed and reported the changed files.",
-          },
-        },
-        raw: "",
-      };
+      throw new Error("supervisor should not need another model call after observing a completed codex child");
     },
     model: "test-model",
     apiReady: true,
@@ -592,7 +581,8 @@ test("codex supervisor can poll a completed codex child and then finalize", asyn
     );
 
     expect(result.status).toBe("completed");
-    expect(result.finalResponse).toContain("Codex completed");
+    expect(result.finalResponse).toContain("Profile copy updated");
+    expect(structuredCalls).toBe(2);
     expect(statusObservation?.body.output ?? "").toContain('"status": "completed"');
     expect(statusObservation?.body.output ?? "").toContain('"changedFiles": [');
     expect(statusObservation?.body.output ?? "").toContain("src/views/factory/workbench/page.ts");
@@ -691,6 +681,102 @@ test("codex supervisor finalizes from codex.status when a child reaches terminal
     expect(result.status).toBe("completed");
     expect(result.finalResponse).toContain("ECS is the top 30-day AWS cost driver");
     expect(structuredCalls).toBe(2);
+    expect(statusObservation?.body.output ?? "").toContain('"terminal": true');
+    expect(statusObservation?.body.output ?? "").toContain('"status": "completed"');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("codex supervisor finalizes from codex.status when the child is already completed", async () => {
+  const dir = await mkTmp("receipt-codex-supervisor-already-completed-child");
+  const dataDir = path.join(dir, "data");
+  const workspaceRoot = path.join(dir, "workspace");
+
+  await fs.mkdir(dataDir, { recursive: true });
+  await fs.mkdir(workspaceRoot, { recursive: true });
+
+  const runtime = mkAgentRuntime(dataDir);
+  const jobRuntime = mkJobRuntime(dataDir);
+  const queue = sqliteQueue({ runtime: jobRuntime, stream: "jobs" });
+  const memoryTools = mkMemoryTools();
+  const delegationTools = mkDelegationTools();
+
+  let structuredCalls = 0;
+  const result = await runCodexSupervisor({
+    stream: "agents/agent",
+    runId: "already_completed_child",
+    problem: "Launch Codex, inspect status after it has finished, and return its answer.",
+    config: {
+      maxIterations: 3,
+      maxToolOutputChars: 4000,
+      memoryScope: "agent",
+      workspace: ".",
+    },
+    runtime,
+    prompts: promptTemplate,
+    llmText: async () => "unused",
+    llmStructured: async () => {
+      structuredCalls += 1;
+      if (structuredCalls === 1) {
+        return {
+          parsed: {
+            thought: "launch codex first",
+            action: {
+              type: "tool",
+              name: "codex.run",
+              input: JSON.stringify({ prompt: "Check S3 public access and return the result." }),
+              text: null,
+            },
+          },
+          raw: "",
+        };
+      }
+      if (structuredCalls === 2) {
+        const leased = await queue.leaseNext({ workerId: "tester", leaseMs: 30_000, agentId: "codex" });
+        expect(leased?.agentId).toBe("codex");
+        if (leased) {
+          await queue.complete(leased.id, "tester", {
+            status: "completed",
+            summary: "Codex checked S3 public access.",
+            lastMessage: "No publicly accessible S3 buckets were found.",
+            changedFiles: [],
+          });
+        }
+        return {
+          parsed: {
+            thought: "read status after codex is already done",
+            action: {
+              type: "tool",
+              name: "codex.status",
+              input: JSON.stringify({ waitForChangeMs: 2_000 }),
+              text: null,
+            },
+          },
+          raw: "",
+        };
+      }
+      throw new Error("supervisor should not need another model call after observing an already-completed codex child");
+    },
+    model: "test-model",
+    apiReady: true,
+    memoryTools,
+    delegationTools,
+    workspaceRoot,
+    queue,
+    dataDir,
+  });
+
+  try {
+    const chain = await runtime.chain("agents/agent/runs/already_completed_child");
+    const statusObservation = chain.find((receipt): receipt is typeof receipt & { body: Extract<AgentEvent, { type: "tool.observed" }> } =>
+      receipt.body.type === "tool.observed" && receipt.body.tool === "codex.status"
+    );
+
+    expect(result.status).toBe("completed");
+    expect(result.finalResponse).toContain("No publicly accessible S3 buckets");
+    expect(structuredCalls).toBe(2);
+    expect(statusObservation?.body.output ?? "").toContain('"waitedMs": 0');
     expect(statusObservation?.body.output ?? "").toContain('"terminal": true');
     expect(statusObservation?.body.output ?? "").toContain('"status": "completed"');
   } finally {

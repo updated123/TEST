@@ -341,7 +341,7 @@ const createCodexStatusTool = (input: {
         changed: false,
         terminal: !isActiveCodexStatusSnapshot(initial),
       };
-    const payload = waited.waitedMs > 0
+    const payload = waitForChangeMs > 0
       ? {
         waitedMs: waited.waitedMs,
         changed: waited.changed,
@@ -352,7 +352,7 @@ const createCodexStatusTool = (input: {
     const snapshots = Array.isArray(payload.jobs)
       ? payload.jobs as ReadonlyArray<Record<string, unknown>>
       : [];
-    const finalText = waited.waitedMs > 0 && waited.terminal
+    const finalText = waited.terminal
       ? completedCodexFinalText(payload)
       : undefined;
     return {
