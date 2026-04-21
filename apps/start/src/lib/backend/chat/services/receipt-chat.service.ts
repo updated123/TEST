@@ -683,9 +683,10 @@ const waitForReceiptJob = async (input: {
   readonly reconnectDelayMs?: number
 }): Promise<ReceiptJob> => {
   let currentJobId = input.initialJobId
+  let continuationHops = 0
   const startedAt = Date.now()
 
-  for (let hop = 0; hop < MAX_RECEIPT_CHAIN_HOPS; hop += 1) {
+  while (true) {
     if (Date.now() - startedAt > MAX_RECEIPT_CHAIN_DURATION_MS) {
       throw new Error('Receipt supervisor exceeded the maximum wait time')
     }
@@ -729,6 +730,10 @@ const waitForReceiptJob = async (input: {
     const followUpJobId = effectiveJob.result?.followUpJobId?.trim()
 
     if (followUpJobId) {
+      continuationHops += 1
+      if (continuationHops > MAX_RECEIPT_CHAIN_HOPS) {
+        throw new Error('Receipt supervisor exceeded the continuation limit')
+      }
       currentJobId = followUpJobId
       continue
     }
@@ -739,14 +744,12 @@ const waitForReceiptJob = async (input: {
           'Receipt continued automatically; waiting for the final response.',
         effectiveJob,
       )
-      await new Promise((resolve) => setTimeout(resolve, 1_000))
+      await sleep(1_000, input.abortSignal)
       continue
     }
 
     return effectiveJob
   }
-
-  throw new Error('Receipt supervisor exceeded the continuation limit')
 }
 
 const abortReceiptJob = (input: {

@@ -147,4 +147,48 @@ describe('ReceiptChatService internals', () => {
       'Receipt runtime connection interrupted; reconnecting to the job.',
     )
   })
+
+  it('does not count long-running wait polls as continuation hops', async () => {
+    const runningJob = {
+      id: 'job-1',
+      status: 'running',
+    }
+    const completedJob = {
+      id: 'job-1',
+      status: 'completed',
+      result: {
+        finalResponse: 'Done after polling.',
+      },
+    }
+    const fetchMock = vi.fn<typeof fetch>()
+    for (let index = 0; index < 12; index += 1) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify(runningJob), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        }),
+      )
+    }
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify(completedJob), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const job = await __receiptChatInternals.waitForReceiptJob({
+      serverUrl: 'http://receipt.local',
+      initialJobId: 'job-1',
+      reconnectDelayMs: 0,
+    })
+
+    expect(job.status).toBe('completed')
+    expect(job.result?.finalResponse).toBe('Done after polling.')
+    expect(fetchMock).toHaveBeenCalledTimes(13)
+  })
 })
