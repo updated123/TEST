@@ -130,9 +130,9 @@ const codexJobSnapshot = async (job: QueueJob, dataDir?: string): Promise<Record
   return {
     ...base,
     artifacts: artifactSnapshot.artifacts,
-    lastMessage: artifactSnapshot.lastMessage ?? base.lastMessage,
-    stdoutTail: artifactSnapshot.stdoutTail ?? base.stdoutTail,
-    stderrTail: artifactSnapshot.stderrTail ?? base.stderrTail,
+    lastMessage: base.lastMessage ?? artifactSnapshot.lastMessage,
+    stdoutTail: base.stdoutTail ?? artifactSnapshot.stdoutTail,
+    stderrTail: base.stderrTail ?? artifactSnapshot.stderrTail,
   };
 };
 

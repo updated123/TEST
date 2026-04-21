@@ -39,6 +39,8 @@ const DEFAULT_AWS_REGION = 'us-east-1'
 const AWS_REGION_PATTERN =
   /\b(?:af|ap|ca|cn|eu|il|me|mx|sa|us)-(?:central|east|north|northeast|northwest|south|southeast|southwest|west)-\d\b/i
 const AWS_PROFILE_PATTERN = /(?:--profile\s+|profile\s+)([A-Za-z0-9._-]+)/i
+const CODEX_CHILD_COMPLETED_PATTERN =
+  /\bcodex child\s+([A-Za-z0-9_-]+)\s+completed\b/i
 
 const execFileAsync = promisify(execFile)
 
@@ -652,6 +654,36 @@ const fetchJson = async <T>(input: {
   return (await response.json()) as T
 }
 
+const preferredReceiptJobText = (
+  job: ReceiptJob,
+): string | undefined =>
+  job.result?.lastMessage?.trim() ||
+    job.result?.summary?.trim() ||
+    job.result?.finalResponse?.trim() ||
+    job.result?.message?.trim()
+
+const resolveReceiptFinalResponse = async (input: {
+  readonly job: ReceiptJob
+  readonly serverUrl: string
+  readonly abortSignal?: AbortSignal
+}): Promise<string | undefined> => {
+  const direct = input.job.result?.finalResponse?.trim()
+  const childJobId = input.job.result?.note?.match(CODEX_CHILD_COMPLETED_PATTERN)?.[1]
+
+  // Some Receipt supervisor completions are thin wrappers around a Codex child.
+  // The child job owns the full report; the parent may only have a compact tail
+  // from the status observation, so prefer the child text when the relationship
+  // is explicit in the terminal note.
+  if (!childJobId) return direct
+
+  const child = await fetchJson<ReceiptJob>({
+    url: `${input.serverUrl}/jobs/${encodeURIComponent(childJobId)}`,
+    init: { signal: input.abortSignal },
+  }).catch(() => undefined)
+  const childText = child ? preferredReceiptJobText(child) : undefined
+  return childText ?? direct
+}
+
 const waitForReceiptJobFollowUp = async (input: {
   readonly serverUrl: string
   readonly jobId: string
@@ -1169,7 +1201,11 @@ export class ReceiptChatService extends ServiceMap.Service<
                   await progressStream.catch(() => undefined)
 
                   const finalStatus = settledJob.status
-                  const finalResponse = settledJob.result?.finalResponse?.trim()
+                  const finalResponse = await resolveReceiptFinalResponse({
+                    job: settledJob,
+                    serverUrl,
+                    abortSignal,
+                  })
 
                   if (finalStatus !== 'completed') {
                     const failureResponse = formatReceiptJobFailureResponse(settledJob)
@@ -1226,6 +1262,7 @@ export const __receiptChatInternals = {
   formatReceiptJobFailureResponse,
   formatInventoryRowsMarkdown,
   listS3Buckets,
+  resolveReceiptFinalResponse,
   shouldUseAwsEc2InventoryFastPath,
   shouldUseAwsS3InventoryFastPath,
   waitForReceiptJob,

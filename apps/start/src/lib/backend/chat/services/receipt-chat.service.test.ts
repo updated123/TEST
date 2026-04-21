@@ -191,4 +191,48 @@ describe('ReceiptChatService internals', () => {
     expect(job.result?.finalResponse).toBe('Done after polling.')
     expect(fetchMock).toHaveBeenCalledTimes(13)
   })
+
+  it('resolves final text from a completed Codex child wrapper job', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          id: 'job-child',
+          status: 'completed',
+          result: {
+            status: 'completed',
+            summary: 'Full billing report from the Codex child.',
+            lastMessage: 'Full billing report with the complete Markdown table.',
+          },
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const finalResponse =
+      await __receiptChatInternals.resolveReceiptFinalResponse({
+        serverUrl: 'http://receipt.local',
+        job: {
+          id: 'job-parent',
+          status: 'completed',
+          result: {
+            note: 'codex child job-child completed',
+            finalResponse: '...only the clipped tail rendered here.',
+          },
+        },
+      })
+
+    expect(finalResponse).toBe(
+      'Full billing report with the complete Markdown table.',
+    )
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://receipt.local/jobs/job-child',
+      { signal: undefined },
+    )
+  })
 })

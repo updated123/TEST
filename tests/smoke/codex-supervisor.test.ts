@@ -736,6 +736,13 @@ test("codex supervisor finalizes from codex.status when the child is already com
         const leased = await queue.leaseNext({ workerId: "tester", leaseMs: 30_000, agentId: "codex" });
         expect(leased?.agentId).toBe("codex");
         if (leased) {
+          const root = path.join(dataDir, "factory-chat", "codex", leased.id);
+          await fs.mkdir(root, { recursive: true });
+          await fs.writeFile(
+            path.join(root, "last-message.txt"),
+            "...artifact tail only: buckets were found.",
+            "utf-8",
+          );
           await queue.complete(leased.id, "tester", {
             status: "completed",
             summary: "Codex checked S3 public access.",
@@ -775,6 +782,7 @@ test("codex supervisor finalizes from codex.status when the child is already com
 
     expect(result.status).toBe("completed");
     expect(result.finalResponse).toContain("No publicly accessible S3 buckets");
+    expect(result.finalResponse).not.toContain("artifact tail only");
     expect(structuredCalls).toBe(2);
     expect(statusObservation?.body.output ?? "").toContain('"waitedMs": 0');
     expect(statusObservation?.body.output ?? "").toContain('"terminal": true');
