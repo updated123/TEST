@@ -16,7 +16,16 @@ import {
   toReadableErrorCause,
   toReadableErrorMessage,
 } from '../domain/error-formatting'
-import { appChatSessionStream } from '@/lib/backend/receipt/chat-bridge'
+import {
+  appChatSessionStream,
+  recordChatTurnCompleted,
+  recordChatTurnFailed,
+  recordChatTurnStarted,
+} from '@/lib/backend/receipt/chat-bridge'
+import {
+  normalizeFinalAnswerForChat,
+  recordsToMarkdownTable,
+} from '@/lib/backend/receipt/chat-formatting'
 
 const DEFAULT_RECEIPT_SERVER_URL = 'http://localhost:8787'
 const DEFAULT_JOB_WAIT_TIMEOUT_MS = 30_000
@@ -85,22 +94,6 @@ type AwsRequestOptions = {
 
 type AwsS3RequestOptions = {
   readonly profile?: string
-}
-
-type AwsEc2InstanceRow = {
-  readonly InstanceId?: string | null
-  readonly Name?: string | null
-  readonly State?: string | null
-  readonly InstanceType?: string | null
-  readonly AZ?: string | null
-  readonly PrivateIp?: string | null
-  readonly PublicIp?: string | null
-  readonly LaunchTime?: string | null
-}
-
-type AwsS3BucketRow = {
-  readonly Name?: string | null
-  readonly CreationDate?: string | null
 }
 
 const isTerminalJobStatus = (status: string | undefined): boolean =>
@@ -225,68 +218,24 @@ const resolveAwsS3RequestOptions = (
   profile: extractAwsProfile(userText),
 })
 
-const escapeMarkdownTableCell = (value: string | null | undefined): string => {
-  const normalized = value?.replace(/\s+/g, ' ').trim()
-  if (!normalized) return '-'
-  return normalized.replaceAll('|', '\\|')
+const toRecordArray = (
+  value: unknown,
+  errorMessage: string,
+): ReadonlyArray<Record<string, unknown>> => {
+  if (!Array.isArray(value) || value.some((entry) => !entry || typeof entry !== 'object')) {
+    throw new Error(errorMessage)
+  }
+  return value as ReadonlyArray<Record<string, unknown>>
 }
 
-const formatEc2InstancesMarkdown = (input: {
-  readonly instances: readonly AwsEc2InstanceRow[]
-  readonly options: AwsRequestOptions
+const formatInventoryRowsMarkdown = (input: {
+  readonly rows: ReadonlyArray<Record<string, unknown>>
+  readonly intro: string
+  readonly empty: string
 }): string => {
-  const profileSuffix = input.options.profile
-    ? ` using profile **${input.options.profile}**`
-    : ''
-
-  if (input.instances.length === 0) {
-    return `No EC2 instances found in **${input.options.region}**${profileSuffix}.`
-  }
-
-  const rows = input.instances.map((instance) => [
-    instance.InstanceId,
-    instance.Name,
-    instance.State,
-    instance.InstanceType,
-    instance.AZ,
-    instance.PrivateIp,
-    instance.PublicIp,
-    instance.LaunchTime,
-  ].map(escapeMarkdownTableCell).join(' | '))
-
-  return [
-    `Here’s the EC2 instance list found in **${input.options.region}**${profileSuffix}. Total: **${input.instances.length}**`,
-    '',
-    '| InstanceId | Name | State | Type | AZ | Private IP | Public IP | LaunchTime |',
-    '|---|---|---|---|---|---|---|---|',
-    ...rows.map((row) => `| ${row} |`),
-  ].join('\n')
-}
-
-const formatS3BucketsMarkdown = (input: {
-  readonly buckets: readonly AwsS3BucketRow[]
-  readonly options: AwsS3RequestOptions
-}): string => {
-  const profileSuffix = input.options.profile
-    ? ` using profile **${input.options.profile}**`
-    : ''
-
-  if (input.buckets.length === 0) {
-    return `No S3 buckets found${profileSuffix}.`
-  }
-
-  const rows = input.buckets.map((bucket) => [
-    bucket.CreationDate,
-    bucket.Name,
-  ].map(escapeMarkdownTableCell).join(' | '))
-
-  return [
-    `Here’s the S3 bucket list${profileSuffix}. Total: **${input.buckets.length}**`,
-    '',
-    '| CreationDate | Name |',
-    '|---|---|',
-    ...rows.map((row) => `| ${row} |`),
-  ].join('\n')
+  if (input.rows.length === 0) return input.empty
+  const table = recordsToMarkdownTable(input.rows)
+  return table ? [input.intro, '', table].join('\n') : input.intro
 }
 
 /**
@@ -314,13 +263,18 @@ const describeEc2Instances = async (
     timeout: AWS_CLI_TIMEOUT_MS,
     maxBuffer: AWS_CLI_MAX_BUFFER,
   })
-  const parsed = JSON.parse(stdout) as unknown
-  if (!Array.isArray(parsed)) {
-    throw new Error('AWS CLI returned an unexpected EC2 payload')
-  }
-  return formatEc2InstancesMarkdown({
-    instances: parsed as AwsEc2InstanceRow[],
-    options,
+  const rows = toRecordArray(
+    JSON.parse(stdout) as unknown,
+    'AWS CLI returned an unexpected EC2 payload',
+  )
+  const profileSuffix = options.profile
+    ? ` using profile **${options.profile}**`
+    : ''
+
+  return formatInventoryRowsMarkdown({
+    rows,
+    intro: `Here’s the EC2 instance list found in **${options.region}**${profileSuffix}. Total: **${rows.length}**`,
+    empty: `No EC2 instances found in **${options.region}**${profileSuffix}.`,
   })
 }
 
@@ -346,13 +300,18 @@ const listS3Buckets = async (
     timeout: AWS_CLI_TIMEOUT_MS,
     maxBuffer: AWS_CLI_MAX_BUFFER,
   })
-  const parsed = JSON.parse(stdout) as unknown
-  if (!Array.isArray(parsed)) {
-    throw new Error('AWS CLI returned an unexpected S3 payload')
-  }
-  return formatS3BucketsMarkdown({
-    buckets: parsed as AwsS3BucketRow[],
-    options,
+  const rows = toRecordArray(
+    JSON.parse(stdout) as unknown,
+    'AWS CLI returned an unexpected S3 payload',
+  )
+  const profileSuffix = options.profile
+    ? ` using profile **${options.profile}**`
+    : ''
+
+  return formatInventoryRowsMarkdown({
+    rows,
+    intro: `Here’s the S3 bucket list${profileSuffix}. Total: **${rows.length}**`,
+    empty: `No S3 buckets found${profileSuffix}.`,
   })
 }
 
@@ -651,7 +610,9 @@ export class ReceiptChatService extends ServiceMap.Service<
                   },
                 })
 
-                const writeFinalResponse = (finalResponse: string): void => {
+                const writeFinalResponse = (finalResponse: string): string => {
+                  const normalizedFinalResponse =
+                    normalizeFinalAnswerForChat(finalResponse)
                   writer.write({
                     type: 'text-start',
                     id: textPartId,
@@ -659,7 +620,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                   writer.write({
                     type: 'text-delta',
                     id: textPartId,
-                    delta: finalResponse,
+                    delta: normalizedFinalResponse,
                   })
                   writer.write({
                     type: 'text-end',
@@ -677,6 +638,40 @@ export class ReceiptChatService extends ServiceMap.Service<
                       completedAt: Date.now(),
                     },
                   })
+                  return normalizedFinalResponse
+                }
+
+                const runDirectReceiptBackedResponse = async (
+                  runner: () => Promise<string>,
+                ): Promise<void> => {
+                  await recordChatTurnStarted({
+                    threadId,
+                    runId: requestId,
+                    userId,
+                    organizationId,
+                    modelId: model,
+                    trigger,
+                    route,
+                    userText,
+                  })
+                  try {
+                    const finalResponse = await runner()
+                    const normalizedFinalResponse =
+                      normalizeFinalAnswerForChat(finalResponse)
+                    await recordChatTurnCompleted({
+                      threadId,
+                      runId: requestId,
+                      assistantText: normalizedFinalResponse,
+                    })
+                    writeFinalResponse(normalizedFinalResponse)
+                  } catch (error) {
+                    await recordChatTurnFailed({
+                      threadId,
+                      runId: requestId,
+                      errorMessage: toReadableErrorMessage(error),
+                    }).catch(() => undefined)
+                    throw error
+                  }
                 }
 
                 try {
@@ -687,7 +682,9 @@ export class ReceiptChatService extends ServiceMap.Service<
                       status: 'running',
                       updatedAt: Date.now(),
                     })
-                    writeFinalResponse(await describeEc2Instances(userText))
+                    await runDirectReceiptBackedResponse(() =>
+                      describeEc2Instances(userText),
+                    )
                     return
                   }
 
@@ -698,7 +695,9 @@ export class ReceiptChatService extends ServiceMap.Service<
                       status: 'running',
                       updatedAt: Date.now(),
                     })
-                    writeFinalResponse(await listS3Buckets(userText))
+                    await runDirectReceiptBackedResponse(() =>
+                      listS3Buckets(userText),
+                    )
                     return
                   }
 
@@ -846,8 +845,7 @@ export class ReceiptChatService extends ServiceMap.Service<
 export const __receiptChatInternals = {
   buildReceiptProblem,
   describeEc2Instances,
-  formatS3BucketsMarkdown,
-  formatEc2InstancesMarkdown,
+  formatInventoryRowsMarkdown,
   listS3Buckets,
   shouldUseAwsEc2InventoryFastPath,
   shouldUseAwsS3InventoryFastPath,

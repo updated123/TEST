@@ -36,13 +36,11 @@ describe('ReceiptChatService internals', () => {
     ).toBe(false)
   })
 
-  it('formats EC2 results as a Markdown table with escaped cells', () => {
-    const markdown = __receiptChatInternals.formatEc2InstancesMarkdown({
-      options: {
-        region: 'us-east-1',
-        profile: 'default',
-      },
-      instances: [
+  it('formats inventory rows as a Markdown table with escaped cells', () => {
+    const markdown = __receiptChatInternals.formatInventoryRowsMarkdown({
+      intro: 'Here’s the EC2 instance list found in **us-east-1** using profile **default**. Total: **1**',
+      empty: 'No EC2 instances found.',
+      rows: [
         {
           InstanceId: 'i-123',
           Name: 'api | primary',
@@ -60,33 +58,21 @@ describe('ReceiptChatService internals', () => {
       'Here’s the EC2 instance list found in **us-east-1** using profile **default**. Total: **1**',
     )
     expect(markdown).toContain(
-      '| InstanceId | Name | State | Type | AZ | Private IP | Public IP | LaunchTime |',
+      '| InstanceId | Name | State | InstanceType | AZ | PrivateIp | PublicIp | LaunchTime |',
     )
     expect(markdown).toContain(
       '| i-123 | api \\| primary | running | t3.micro | us-east-1a | 10.0.0.1 | - | 2026-04-21T01:02:03+00:00 |',
     )
   })
 
-  it('formats S3 results as a Markdown table with escaped cells', () => {
-    const markdown = __receiptChatInternals.formatS3BucketsMarkdown({
-      options: {
-        profile: 'default',
-      },
-      buckets: [
-        {
-          CreationDate: '2025-06-07T16:49:02+00:00',
-          Name: 'logs | archive',
-        },
-      ],
+  it('returns the configured empty inventory message when no rows are present', () => {
+    const markdown = __receiptChatInternals.formatInventoryRowsMarkdown({
+      intro: 'Here’s the S3 bucket list. Total: **0**',
+      empty: 'No S3 buckets found.',
+      rows: [],
     })
 
-    expect(markdown).toContain(
-      'Here’s the S3 bucket list using profile **default**. Total: **1**',
-    )
-    expect(markdown).toContain('| CreationDate | Name |')
-    expect(markdown).toContain(
-      '| 2025-06-07T16:49:02+00:00 | logs \\| archive |',
-    )
+    expect(markdown).toBe('No S3 buckets found.')
   })
 
   it('warns the Receipt agent away from Factory work for read-only inventory', () => {

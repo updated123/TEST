@@ -1,6 +1,12 @@
 import { defaultRemarkPlugins } from 'streamdown'
 import { inlineCitationRemarkPlugin } from './inline-citation-remark-plugin'
 
+const streamdownDefaultRemarkPlugins = Array.isArray(defaultRemarkPlugins)
+  ? defaultRemarkPlugins
+  : defaultRemarkPlugins && typeof defaultRemarkPlugins === 'object'
+    ? Object.values(defaultRemarkPlugins)
+    : []
+
 /**
  * Streamdown's default remark stack includes GitHub Flavored Markdown support.
  * Keep those defaults when adding chat-specific transforms so pipe tables,
@@ -10,6 +16,6 @@ import { inlineCitationRemarkPlugin } from './inline-citation-remark-plugin'
  * React Markdown expects a plugin list.
  */
 export const chatStreamdownRemarkPlugins = [
-  ...Object.values(defaultRemarkPlugins),
+  ...streamdownDefaultRemarkPlugins,
   inlineCitationRemarkPlugin,
 ]

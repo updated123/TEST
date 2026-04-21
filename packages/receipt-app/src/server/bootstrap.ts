@@ -41,7 +41,8 @@ import {
 import type { AgentEvent } from "../modules/agent";
 import { llmStructured, llmText, embed } from "../adapters/openai";
 import { loadAgentPrompts, hashAgentPrompts } from "../prompts/agent";
-import { normalizeAgentConfig } from "../agents/agent";
+import { normalizeAgentConfig, type AgentFinalizer } from "../agents/agent";
+import { normalizeFinalAnswerForChat } from "../agents/chat-formatting";
 import {
   createQueuedBudgetContinuation,
   parseContinuationDepth,
@@ -424,6 +425,7 @@ type AgentRunnerSpec = {
   ) => Promise<Record<string, unknown> | void>;
   readonly extras?: Record<string, unknown>;
   readonly autoContinueOnBudget?: boolean;
+  readonly finalizer?: AgentFinalizer;
 };
 
 const createAgentRunner =
@@ -525,6 +527,7 @@ const createAgentRunner =
           sse.publish(spec.sseTopic, stream);
           sse.publish("receipt");
         },
+        finalizer: spec.finalizer,
         ...(spec.extras ?? {}),
       });
       return {
@@ -740,6 +743,10 @@ const agentRunner = createAgentRunner({
     input: Record<string, unknown>,
   ) => Promise<Record<string, unknown>>,
   autoContinueOnBudget: true,
+  finalizer: async ({ text }) => ({
+    accept: true,
+    text: normalizeFinalAnswerForChat(text),
+  }),
   extras: {
     memoryTools,
     delegationTools,

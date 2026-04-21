@@ -37,7 +37,7 @@ const queryState = {
         createdAt: number
         updatedAt: number
         lastMessageAt: number
-        generationStatus: 'idle' | 'pending' | 'generation' | 'failed'
+        generationStatus: 'idle' | 'pending' | 'generation' | 'completed' | 'failed'
         model: string
         pinned: boolean
         activeChildByParent?: Record<string, string>
@@ -136,6 +136,12 @@ vi.mock('@/integrations/zero', () => ({
     messages: {
       byThread: (args: Record<string, unknown>) => ({
         __type: 'messagesByThread',
+        args,
+      }),
+    },
+    receipt: {
+      chatContextByChatId: (args: Record<string, unknown>) => ({
+        __type: 'receiptChatContextByChatId',
         args,
       }),
     },
@@ -327,6 +333,9 @@ describe('ChatProvider', () => {
               : [],
             { type: 'complete' as const },
           ]
+        }
+        if (query?.__type === 'receiptChatContextByChatId') {
+          return [undefined, { type: 'complete' as const }]
         }
         return [[], { type: 'complete' as const }]
       },

@@ -322,11 +322,18 @@ function buildReceiptRuntimeStatusLine(input: {
   )
   const isTransportActive =
     input.transportStatus === 'submitted' || input.transportStatus === 'streaming'
-  const isGenerating =
+  const threadIsActive =
     input.threadGenerationStatus === 'pending' ||
-    input.threadGenerationStatus === 'generation' ||
-    input.receiptGenerationStatus === 'pending' ||
-    input.receiptGenerationStatus === 'generation'
+    input.threadGenerationStatus === 'generation'
+  const threadIsTerminal =
+    input.threadGenerationStatus === 'completed' ||
+    input.threadGenerationStatus === 'failed'
+  const receiptIsActive =
+    !threadIsTerminal &&
+    (input.receiptGenerationStatus === 'pending' ||
+      input.receiptGenerationStatus === 'generation')
+  const isGenerating =
+    threadIsActive || receiptIsActive
 
   if ((isTransportActive || isGenerating) && input.receiptProgressLine) {
     return input.receiptProgressLine
@@ -344,6 +351,10 @@ function buildReceiptRuntimeStatusLine(input: {
         : 'Receipt failed before the response completed.',
       tone: 'error',
     }
+  }
+
+  if (!isTransportActive && input.threadGenerationStatus === 'completed') {
+    return undefined
   }
 
   if (input.transportStatus === 'submitted' && !input.latestRunId && !isGenerating) {
