@@ -26,6 +26,8 @@ import {
   drawerSectionRefreshOn,
   DRAWER_SECTIONS,
   engineerInitials,
+  executionPathDescription,
+  executionPathLabel,
   executionSummary,
   objectiveHref,
   previewDrawerSectionPath,
@@ -161,6 +163,9 @@ const renderPropertiesSection = (
         ${propertyRow("Objective", objective.objectiveId)}
         ${propertyRow("Owner", detail?.profile.rootProfileLabel ?? workspace.selectedObjective?.profileLabel)}
         ${propertyRow("Phase", `${titleCaseLabel(objective.phase) || objective.phase}${detail?.phaseDetail ? ` · ${titleCaseLabel(detail.phaseDetail) || detail.phaseDetail}` : ""}`)}
+        ${propertyRow("Execution", executionPathDescription(detail?.executionPath ?? workspace.selectedObjective?.executionPath))}
+        ${propertyRow("Computer ID", detail?.execution.lease?.computerId)}
+        ${propertyRow("Template", detail?.execution.lease?.templateVersion ?? detail?.execution.snapshot?.intendedImageVersion)}
         ${propertyRow("Updated", typeof objective.updatedAt === "number" ? formatTs(objective.updatedAt) : undefined)}
         ${propertyRow("Tokens", typeof objective.tokensUsed === "number" ? objective.tokensUsed.toLocaleString() : undefined)}
         ${propertyRow("Checks", detail?.checks.length ? detail.checks.join(", ") : undefined)}
@@ -333,6 +338,16 @@ const renderExecutionSection = (
     });
   }
   return `<div id="factory-preview-drawer-execution" data-preview-drawer-section="execution" class="space-y-3">
+    <section class="border border-border bg-muted/25 px-4 py-3">
+      <div class="flex flex-wrap items-center gap-2">
+        ${badge(executionPathLabel(detail.executionPath), detail.executionPath === "computer" ? "info" : "neutral")}
+        ${detail.execution.lease?.computerId ? `<span class="border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground">${esc(detail.execution.lease.computerId)}</span>` : ""}
+        ${detail.execution.lease?.templateVersion ? `<span class="border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground">${esc(detail.execution.lease.templateVersion)}</span>` : ""}
+      </div>
+      <div class="mt-2 text-xs leading-5 text-muted-foreground">${esc(executionPathDescription(detail.executionPath))}</div>
+      ${detail.execution.lease?.remoteWorkspaceRoot ? `<div class="mt-2 text-[11px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">Workspace: ${esc(detail.execution.lease.remoteWorkspaceRoot)}</div>` : ""}
+      ${detail.execution.snapshot?.workspaceSyncMarker ? `<div class="mt-2 text-[11px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">Sync marker: ${esc(detail.execution.snapshot.workspaceSyncMarker)}</div>` : ""}
+    </section>
     ${renderExecutionSummary(focus)}
     ${focus?.stdoutTail ? codeBlock("Recent Output", focus.stdoutTail) : ""}
     ${focus?.stderrTail ? codeBlock("Recent Error Output", focus.stderrTail, "danger") : ""}

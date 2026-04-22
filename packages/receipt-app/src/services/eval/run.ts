@@ -18,7 +18,9 @@ import { scoreComputerUseScenario, scoreSoftwareScenario } from "./oracle";
 import { appendEvalReceipt, computerUseSessionStream, evalRunStream } from "./receipts";
 import { loadEvalScenario, listEvalScenarioPaths, resolveScenarioPath } from "./scenarios";
 import {
+  computerUseActionDecisionJsonSchema,
   computerUseActionDecisionSchema,
+  evalSoftwareHandoffJsonSchema,
   evalSoftwareHandoffSchema,
   requiredHandoffSections,
   type ComputerUseEvalScenario,
@@ -297,6 +299,19 @@ const writeSeedFiles = async (workspacePath: string, files: ReadonlyArray<{ read
   }
 };
 
+const writeJsonSchema = async (targetPath: string, schema: Record<string, unknown>): Promise<void> => {
+  await fs.mkdir(path.dirname(targetPath), { recursive: true });
+  await fs.writeFile(targetPath, JSON.stringify(schema, null, 2), "utf-8");
+};
+
+const normalizeSoftwareHandoffCandidate = (candidate: Record<string, unknown>): Record<string, unknown> => {
+  const normalized = { ...candidate };
+  if (typeof normalized.rollbackNotes === "string" && normalized.rollbackNotes.trim().length === 0) {
+    delete normalized.rollbackNotes;
+  }
+  return normalized;
+};
+
 const resolvedRepoRootForScenario = (scenario: SoftwareEvalScenario, defaultRepoRoot: string): string =>
   path.resolve(scenario.setup.repoRoot?.trim() || defaultRepoRoot);
 
@@ -360,6 +375,7 @@ const runSoftwareScenario = async (input: {
     workspacePath: workspace.path,
   });
   await fs.writeFile(input.artifactPaths.promptPath, prompt, "utf-8");
+  await writeJsonSchema(input.artifactPaths.schemaPath, evalSoftwareHandoffJsonSchema);
 
   const executor = createCodexExecutor();
   let handoff = defaultHandoff(input.scenario);
@@ -386,7 +402,7 @@ const runSoftwareScenario = async (input: {
     });
     const parsed = parseJsonObjectCandidate(execution.lastMessage ?? "")
       ?? await readJsonObjectFile<Record<string, unknown>>(input.artifactPaths.lastMessagePath, {});
-    handoff = evalSoftwareHandoffSchema.parse(parsed);
+    handoff = evalSoftwareHandoffSchema.parse(normalizeSoftwareHandoffCandidate(parsed));
     executionSummary = execution.lastMessage?.trim()
       ? "codex execution completed with structured handoff"
       : "codex execution completed";
@@ -430,7 +446,7 @@ const runSoftwareScenario = async (input: {
 };
 
 const normalizeActionValue = (value: string | undefined): string | undefined =>
-  value?.trim().toLowerCase();
+  value?.trim().toLowerCase() || undefined;
 
 const actionsMatch = (left: ComputerUseAction, right: ComputerUseAction): boolean =>
   left.kind === right.kind
@@ -579,6 +595,7 @@ const runComputerUseScenario = async (input: {
     const stderrPath = path.join(stepRoot, "stderr.log");
     const schemaPath = path.join(stepRoot, "action-schema.json");
     await fs.writeFile(promptPath, prompt, "utf-8");
+    await writeJsonSchema(schemaPath, computerUseActionDecisionJsonSchema);
 
     const execution = await executor.run({
       prompt,

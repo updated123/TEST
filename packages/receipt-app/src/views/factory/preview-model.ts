@@ -452,9 +452,20 @@ export const latestHeartbeatAt = (workspace: FactoryWorkbenchWorkspaceModel): nu
 export const previewPaneTitle = (workspace: FactoryWorkbenchWorkspaceModel): string =>
   workspace.selectedObjective?.title ?? "Select an objective";
 
+export const executionPathLabel = (executionPath?: string): string =>
+  executionPath === "computer" ? "Computer" : "Local";
+
+export const executionPathDescription = (executionPath?: string): string =>
+  executionPath === "computer"
+    ? "Computer lane (Receipt-managed VM)"
+    : "Local lane (host workspace)";
+
 export const ribbonSegments = (workspace: FactoryWorkbenchWorkspaceModel): ReadonlyArray<string> => {
   const presentation = previewStatusForObjective(workspace.selectedObjective);
   const segments = [presentation.label];
+  if (workspace.selectedObjective?.executionPath) {
+    segments.push(executionPathDescription(workspace.selectedObjective.executionPath));
+  }
   const jobs = activeJobCount(workspace);
   if (jobs > 0) segments.push(`${jobs} job${jobs === 1 ? "" : "s"} active`);
   segments.push(latestProgressSummary(workspace));

@@ -1,5 +1,10 @@
 import type { QueueJob } from "../adapters/sqlite-queue";
-import type { FactoryObjectiveMode, FactoryObjectivePolicy, FactoryObjectiveSeverity } from "../modules/factory";
+import type {
+  FactoryExecutionPath,
+  FactoryObjectiveMode,
+  FactoryObjectivePolicy,
+  FactoryObjectiveSeverity,
+} from "../modules/factory";
 import { FactoryServiceError, type FactoryObjectiveDetail, type FactoryLiveProjection } from "../services/factory-service";
 import type { FactoryCliRuntime } from "./runtime";
 import { prepareObjectiveCreation } from "./composer";
@@ -81,6 +86,7 @@ export const createObjectiveMutation = async (
     readonly severity?: FactoryObjectiveSeverity;
     readonly checks?: ReadonlyArray<string>;
     readonly channel?: string;
+    readonly executionPath?: FactoryExecutionPath;
     readonly policy?: FactoryObjectivePolicy;
     readonly profileId?: string;
   },
@@ -97,6 +103,7 @@ export const createObjectiveMutation = async (
     severity: input.severity,
     checks: input.checks,
     channel: input.channel,
+    executionPath: input.executionPath,
     policy: input.policy,
     profileId: input.profileId,
   }));
@@ -119,6 +126,7 @@ export const composeObjectiveMutation = async (
     readonly severity?: FactoryObjectiveSeverity;
     readonly checks?: ReadonlyArray<string>;
     readonly channel?: string;
+    readonly executionPath?: FactoryExecutionPath;
     readonly policy?: FactoryObjectivePolicy;
     readonly profileId?: string;
   },
@@ -138,6 +146,7 @@ export const composeObjectiveMutation = async (
     severity: input.severity,
     checks: input.checks,
     channel: input.channel,
+    executionPath: input.executionPath,
     policy: input.policy,
     profileId: input.profileId,
   }));

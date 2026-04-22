@@ -17,6 +17,9 @@ import {
 type FactoryObjectiveDispatchEffect = Extract<FactoryPlannerEffect, { readonly type: "task.dispatch" }>;
 type FactoryObjectiveFinalEffect = Exclude<FactoryRebracketEffect, { readonly type: "task.dispatch" }>;
 
+const isDispatchBudgetBlockedReason = (reason: string | undefined): boolean =>
+  Boolean(reason?.includes("exhausted maxTaskRuns"));
+
 export type FactoryObjectiveReactorOps = {
   readonly getObjectiveState: (objectiveId: string) => Promise<FactoryState>;
   readonly isTerminalObjectiveStatus: (status: FactoryObjectiveStatus) => boolean;
@@ -73,9 +76,9 @@ export const reactFactoryObjective = async (
   await ops.stampCircuitBrokenTasks(state);
   state = await refreshState();
 
-  const elapsedBlockedReason = ops.derivePolicyBlockedReason(state);
-  if (elapsedBlockedReason) {
-    await ops.emitObjectiveBatch(objectiveId, await ops.buildObjectiveBlockedEvents(state, elapsedBlockedReason));
+  const hardPolicyBlockedReason = ops.derivePolicyBlockedReason(state);
+  if (hardPolicyBlockedReason && !isDispatchBudgetBlockedReason(hardPolicyBlockedReason)) {
+    await ops.emitObjectiveBatch(objectiveId, await ops.buildObjectiveBlockedEvents(state, hardPolicyBlockedReason));
     await ops.rebalanceObjectiveSlots();
     return;
   }

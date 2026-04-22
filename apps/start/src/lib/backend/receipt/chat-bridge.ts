@@ -1,14 +1,43 @@
 import { createHash } from 'node:crypto'
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
-const REPO_ROOT = path.resolve(__dirname, '../../../../../../')
 const APP_CHAT_PROFILE_ID = 'app-chat'
 const RECEIPT_AGENT_ID = 'apps/start-chat'
 const RECEIPT_WORKFLOW_ID = 'apps-start-chat-v1'
 const RECEIPT_WORKFLOW_VERSION = '1.0.0'
+
+const isReceiptRepoRoot = (candidate: string): boolean =>
+  fs.existsSync(path.join(candidate, 'apps', 'start')) &&
+  fs.existsSync(path.join(candidate, 'packages', 'receipt-app'))
+
+const findReceiptRepoRoot = (): string => {
+  const candidates = [
+    process.env.RECEIPT_REPO_ROOT?.trim(),
+    process.cwd(),
+    path.resolve(process.cwd(), '../..'),
+    path.resolve(__dirname, '../../../../../../'),
+  ].filter((candidate): candidate is string => Boolean(candidate))
+
+  for (const candidate of candidates) {
+    let current = path.resolve(candidate)
+
+    for (let depth = 0; depth < 8; depth += 1) {
+      if (isReceiptRepoRoot(current)) return current
+
+      const parent = path.dirname(current)
+      if (parent === current) break
+      current = parent
+    }
+  }
+
+  return path.resolve(process.cwd(), '../..')
+}
+
+const REPO_ROOT = findReceiptRepoRoot()
 const DEFAULT_RECEIPT_DATA_DIR = path.join(REPO_ROOT, '.receipt', 'data')
 const RECEIPT_REPO_KEY =
   process.env.RECEIPT_REPO_KEY?.trim()
@@ -203,6 +232,31 @@ export const recordChatTurnCompleted = async (input: {
       },
     ],
   })
+
+export const recordChatTurnProgress = async (input: {
+  readonly dataDir?: string
+  readonly threadId: string
+  readonly runId: string
+  readonly summary: string
+}): Promise<void> => {
+  const summary = input.summary.trim()
+  if (!summary) return
+
+  await appendChatEvents({
+    dataDir: input.dataDir,
+    threadId: input.threadId,
+    runId: input.runId,
+    events: [
+      {
+        type: 'run.status',
+        runId: input.runId,
+        agentId: RECEIPT_AGENT_ID,
+        status: 'running',
+        note: summary,
+      },
+    ],
+  })
+}
 
 export const recordChatTurnFailed = async (input: {
   readonly dataDir?: string

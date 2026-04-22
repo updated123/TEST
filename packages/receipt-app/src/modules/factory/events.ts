@@ -4,6 +4,7 @@ import type {
   FactoryCandidateRecord,
   FactoryCandidateStatus,
   FactoryCheckResult,
+  FactoryExecutionPath,
   FactoryExecutionScriptRun,
   FactoryInvestigationReport,
   FactoryNormalizedObjectivePolicy,
@@ -45,6 +46,7 @@ export type FactoryEvent =
       readonly severity: FactoryObjectiveSeverity;
       readonly checks: ReadonlyArray<string>;
       readonly checksSource: "explicit" | "profile" | "default";
+      readonly executionPath?: FactoryExecutionPath;
       readonly profile: FactoryObjectiveProfileSnapshot;
       readonly policy: FactoryNormalizedObjectivePolicy;
       readonly createdAt: number;
@@ -77,6 +79,28 @@ export type FactoryEvent =
       readonly objectiveId: string;
       readonly reason: string;
       readonly consumedAt: number;
+    }
+  | {
+      readonly type: "objective.execution.updated";
+      readonly objectiveId: string;
+      readonly executionPath?: FactoryExecutionPath;
+      readonly snapshot?: {
+        readonly packetProjectionHash?: string;
+        readonly workspaceSyncMarker?: string;
+        readonly authBundleVersion?: string;
+        readonly intendedImageVersion?: string;
+      };
+      readonly lease?: {
+        readonly computerId: string;
+        readonly machineId?: string;
+        readonly remoteWorkspaceRoot?: string;
+        readonly capabilitySnapshot?: Readonly<Record<string, string | number | boolean | null>>;
+        readonly templateVersion?: string;
+        readonly acquiredAt: number;
+        readonly reconstructedAt?: number;
+        readonly reconstructionCount?: number;
+      };
+      readonly updatedAt: number;
     }
   | {
       readonly type: "objective.slot.admitted";

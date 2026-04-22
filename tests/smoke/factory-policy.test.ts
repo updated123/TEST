@@ -738,6 +738,32 @@ test("factory policy: maxTaskRuns blocks further dispatch and surfaces a determi
   expect(detail.budgetState.policyBlockedReason ?? "").toMatch(/maxTaskRuns/);
 }, FACTORY_POLICY_TIMEOUT_MS);
 
+test("factory policy: maxTaskRuns does not block an approved investigation handoff", async () => {
+  const { service, queue } = await createFactoryService({ codexOutcome: "approved" });
+
+  const created = await service.createObjective({
+    title: "One-shot investigation",
+    prompt: "Answer the investigation in one task.",
+    objectiveMode: "investigation",
+    profileId: "infrastructure",
+    policy: {
+      budgets: { maxTaskRuns: 1 },
+    },
+    checks: ["true"],
+  });
+  await runObjectiveStartup(service, created.objectiveId);
+
+  const job = await latestFactoryJob(queue, created.objectiveId, "factory.task.run");
+  await service.runTask(job.payload as FactoryTaskJobPayload);
+
+  const detail = await service.getObjective(created.objectiveId);
+  expect(detail.status).toBe("completed");
+  expect(detail.blockedExplanation).toBeUndefined();
+  expect(detail.budgetState.policyBlockedReason ?? "").toMatch(/maxTaskRuns/);
+  expect(detail.recentReceipts.some((receipt) => receipt.type === "investigation.reported")).toBe(true);
+  expect(detail.recentReceipts.some((receipt) => receipt.type === "objective.completed")).toBe(true);
+}, FACTORY_POLICY_TIMEOUT_MS);
+
 test("factory policy: maxCandidatePassesPerTask blocks rework after the configured cap", async () => {
   const { service, queue } = await createFactoryService({ codexOutcome: "changes_requested" });
 

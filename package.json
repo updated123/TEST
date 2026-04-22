@@ -9,7 +9,7 @@
   ],
   "packageManager": "bun@1.2.23",
   "scripts": {
-    "dev": "turbo run dev zero-cache --filter=tanstack --ui tui",
+    "dev": "turbo run dev --filter=tanstack --ui tui",
     "build": "turbo run build --filter=tanstack && bun run receipt:build && bun ./scripts/sync-receipt-compat-assets.mjs",
     "start": "bun run --filter tanstack start",
     "start:all": "bash ./scripts/start-all.sh",
@@ -27,6 +27,7 @@
     "receipt:build": "bun run --cwd packages/receipt-app build",
     "receipt:dev": "RECEIPT_REPO_KEY=${RECEIPT_REPO_KEY:-receiptfactory} bun run --cwd packages/receipt-app dev",
     "receipt:start": "RECEIPT_REPO_KEY=${RECEIPT_REPO_KEY:-receiptfactory} bun run --cwd packages/receipt-app start",
+    "setup:lima": "bash scripts/setup-lima.sh",
     "receipt:doctor": "./.receipt/bin/receipt doctor --json",
     "receipt:test:smoke": "bash ./scripts/run-receipt-smoke.sh",
     "receipt:test:perf": "bun test ./tests/perf"

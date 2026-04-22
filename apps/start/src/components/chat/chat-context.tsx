@@ -229,6 +229,23 @@ type ChatRuntimeStatusLine = {
   readonly tone: 'muted' | 'error'
 }
 
+type ChatRuntimeActivityStep = {
+  readonly id: string
+  readonly kind:
+    | 'status'
+    | 'thinking'
+    | 'action'
+    | 'tool'
+    | 'progress'
+    | 'memory'
+    | 'validation'
+    | 'final'
+  readonly label: string
+  readonly text: string
+  readonly tone: 'muted' | 'error'
+  readonly state?: 'queued' | 'running' | 'completed' | 'failed'
+}
+
 const MAX_RECEIPT_PROGRESS_STEPS = 12
 
 type ChatMessagesContextValue = {
@@ -242,6 +259,7 @@ type ChatMessagesContextValue = {
   showBranchCost: boolean
   runtimeStatusLine?: ChatRuntimeStatusLine
   runtimeStatusLines: readonly ChatRuntimeStatusLine[]
+  runtimeActivitySteps: readonly ChatRuntimeActivityStep[]
 }
 
 const ChatMessagesContext = createContext<ChatMessagesContextValue | null>(null)
@@ -257,8 +275,34 @@ type PendingOptimisticAttachmentManifest = {
 type ReceiptRunStatusSnapshot = {
   readonly runId: string
   readonly status?: 'running' | 'failed' | 'completed'
+  readonly displayStatus?:
+    | 'queued'
+    | 'running'
+    | 'syncing'
+    | 'completed'
+    | 'failed'
+    | 'stalled'
   readonly updatedAt: number
   readonly terminal?: boolean
+  readonly currentStep?: ReceiptRuntimeActivityStep
+  readonly steps: readonly ReceiptRuntimeActivityStep[]
+  readonly progress?: {
+    readonly text: string
+    readonly status?: string
+    readonly jobId?: string
+    readonly updatedAt: number
+  }
+}
+
+type ReceiptRuntimeActivityStep = {
+  readonly id: string
+  readonly kind: ChatRuntimeActivityStep['kind']
+  readonly label: string
+  readonly summary: string
+  readonly state?: ChatRuntimeActivityStep['state']
+  readonly ts: number
+  readonly runId: string
+  readonly jobId?: string
 }
 
 /**
@@ -292,12 +336,63 @@ function parseReceiptRunSnapshots(
         'terminal' in run && typeof run.terminal === 'boolean'
           ? run.terminal
           : undefined
+      const displayStatus =
+        'displayStatus' in run &&
+        (run.displayStatus === 'queued' ||
+          run.displayStatus === 'running' ||
+          run.displayStatus === 'syncing' ||
+          run.displayStatus === 'completed' ||
+          run.displayStatus === 'failed' ||
+          run.displayStatus === 'stalled')
+          ? run.displayStatus
+          : undefined
+      const steps =
+        'steps' in run && Array.isArray(run.steps)
+          ? run.steps
+              .map(parseReceiptRuntimeActivityStep)
+              .filter(
+                (step): step is ReceiptRuntimeActivityStep => step != null,
+              )
+          : []
+      const currentStep =
+        'currentStep' in run
+          ? parseReceiptRuntimeActivityStep(run.currentStep)
+          : steps.at(-1)
+      const progress =
+        'progress' in run &&
+        run.progress &&
+        typeof run.progress === 'object' &&
+        'text' in run.progress &&
+        typeof run.progress.text === 'string'
+          ? {
+              text: run.progress.text,
+              status:
+                'status' in run.progress &&
+                typeof run.progress.status === 'string'
+                  ? run.progress.status
+                  : undefined,
+              jobId:
+                'jobId' in run.progress &&
+                typeof run.progress.jobId === 'string'
+                  ? run.progress.jobId
+                  : undefined,
+              updatedAt:
+                'updatedAt' in run.progress &&
+                typeof run.progress.updatedAt === 'number'
+                  ? run.progress.updatedAt
+                  : updatedAt,
+            }
+          : undefined
 
       return {
         runId: run.runId,
         status,
+        displayStatus,
         updatedAt,
         terminal,
+        currentStep,
+        steps,
+        progress,
       }
     })
     .filter((run): run is ReceiptRunStatusSnapshot => run != null)
@@ -305,6 +400,55 @@ function parseReceiptRunSnapshots(
       (left, right) =>
         right.updatedAt - left.updatedAt || right.runId.localeCompare(left.runId),
     )
+}
+
+function parseReceiptRuntimeActivityStep(
+  step: unknown,
+): ReceiptRuntimeActivityStep | undefined {
+  if (!step || typeof step !== 'object') return undefined
+  if (!('id' in step) || typeof step.id !== 'string') return undefined
+  if (!('label' in step) || typeof step.label !== 'string') return undefined
+  if (!('summary' in step) || typeof step.summary !== 'string') return undefined
+  if (!('runId' in step) || typeof step.runId !== 'string') return undefined
+  if (!('ts' in step) || typeof step.ts !== 'number') return undefined
+  if (
+    !('kind' in step) ||
+    !(
+      step.kind === 'status' ||
+      step.kind === 'thinking' ||
+      step.kind === 'action' ||
+      step.kind === 'tool' ||
+      step.kind === 'progress' ||
+      step.kind === 'memory' ||
+      step.kind === 'validation' ||
+      step.kind === 'final'
+    )
+  ) {
+    return undefined
+  }
+
+  const state =
+    'state' in step &&
+    (step.state === 'queued' ||
+      step.state === 'running' ||
+      step.state === 'completed' ||
+      step.state === 'failed')
+      ? step.state
+      : undefined
+
+  return {
+    id: step.id,
+    kind: step.kind,
+    label: step.label,
+    summary: step.summary,
+    state,
+    ts: step.ts,
+    runId: step.runId,
+    jobId:
+      'jobId' in step && typeof step.jobId === 'string'
+        ? step.jobId
+        : undefined,
+  }
 }
 
 function formatReceiptRunLabel(runId: string | undefined): string | undefined {
@@ -332,9 +476,12 @@ function buildReceiptRuntimeStatusLine(input: {
   const isTransportActive =
     input.transportStatus === 'submitted' || input.transportStatus === 'streaming'
   const activeRunIsTerminal =
-    activeRun?.terminal === true ||
-    activeRun?.status === 'failed' ||
-    activeRun?.status === 'completed'
+    activeRun?.displayStatus != null
+      ? activeRun.displayStatus === 'failed' ||
+        activeRun.displayStatus === 'completed'
+      : activeRun?.terminal === true ||
+        activeRun?.status === 'failed' ||
+        activeRun?.status === 'completed'
   const threadIsActive =
     !activeRunIsTerminal &&
     (input.threadGenerationStatus === 'pending' ||
@@ -348,7 +495,11 @@ function buildReceiptRuntimeStatusLine(input: {
     (input.receiptGenerationStatus === 'pending' ||
       input.receiptGenerationStatus === 'generation')
   const isGenerating =
-    threadIsActive || receiptIsActive
+    threadIsActive ||
+    receiptIsActive ||
+    activeRun?.displayStatus === 'queued' ||
+    activeRun?.displayStatus === 'running' ||
+    activeRun?.displayStatus === 'syncing'
 
   if ((isTransportActive || isGenerating) && input.receiptProgressLine) {
     return input.receiptProgressLine
@@ -361,14 +512,31 @@ function buildReceiptRuntimeStatusLine(input: {
     activeRun?.status === 'failed'
   ) {
     return {
-      text: latestRunLabel
-        ? `Receipt failed during ${latestRunLabel}.`
-        : 'Receipt failed before the response completed.',
+      text:
+        activeRun?.currentStep?.summary ||
+        (latestRunLabel
+          ? `Receipt failed during ${latestRunLabel}.`
+          : 'Receipt failed before the response completed.'),
       tone: 'error',
     }
   }
 
-  if (!isTransportActive && input.threadGenerationStatus === 'completed') {
+  if (activeRun?.displayStatus === 'stalled') {
+    return {
+      text:
+        activeRun.currentStep?.summary ||
+        'Receipt has not reported progress recently.',
+      tone: 'error',
+    }
+  }
+
+  if (
+    !isTransportActive &&
+    input.threadGenerationStatus === 'completed' &&
+    activeRun?.displayStatus !== 'queued' &&
+    activeRun?.displayStatus !== 'running' &&
+    activeRun?.displayStatus !== 'syncing'
+  ) {
     return undefined
   }
 
@@ -380,8 +548,23 @@ function buildReceiptRuntimeStatusLine(input: {
   }
 
   if (isGenerating) {
+    if (activeRun?.currentStep?.summary) {
+      return {
+        text: activeRun.currentStep.summary,
+        tone: 'muted',
+      }
+    }
+
+    if (activeRun?.displayStatus === 'syncing') {
+      return {
+        text: 'Receipt finished execution and is syncing the response.',
+        tone: 'muted',
+      }
+    }
+
     if (
-      input.receiptGenerationStatus === 'pending' &&
+      (input.receiptGenerationStatus === 'pending' ||
+        activeRun?.displayStatus === 'queued') &&
       !latestRunLabel &&
       activeRun?.status !== 'completed'
     ) {
@@ -425,6 +608,34 @@ function appendReceiptProgressLine(
   const latest = current.at(-1)
   if (latest?.text === next.text && latest.tone === next.tone) return current
 
+  return [...current, next].slice(-MAX_RECEIPT_PROGRESS_STEPS)
+}
+
+function runtimeToneForActivityStep(
+  step: Pick<ReceiptRuntimeActivityStep, 'state'>,
+): ChatRuntimeActivityStep['tone'] {
+  return step.state === 'failed' ? 'error' : 'muted'
+}
+
+function toRuntimeActivityStep(
+  step: ReceiptRuntimeActivityStep,
+): ChatRuntimeActivityStep {
+  return {
+    id: step.id,
+    kind: step.kind,
+    label: step.label,
+    text: step.summary,
+    tone: runtimeToneForActivityStep(step),
+    state: step.state,
+  }
+}
+
+function appendRuntimeActivityStep(
+  current: readonly ChatRuntimeActivityStep[],
+  next: ChatRuntimeActivityStep,
+): readonly ChatRuntimeActivityStep[] {
+  const latest = current.at(-1)
+  if (latest?.text === next.text && latest.tone === next.tone) return current
   return [...current, next].slice(-MAX_RECEIPT_PROGRESS_STEPS)
 }
 
@@ -1401,6 +1612,44 @@ export function ChatProvider({
 
     return [runtimeStatusLine]
   }, [receiptProgressLines, runtimeStatusLine])
+
+  const runtimeActivitySteps = useMemo<readonly ChatRuntimeActivityStep[]>(() => {
+    if (!runtimeStatusLine) return []
+
+    const activeRun =
+      receiptRuns.find((run) => run.runId === receiptChatContextRow?.latestRunId) ??
+      receiptRuns[0]
+    const projectedSteps = activeRun?.steps.map(toRuntimeActivityStep) ?? []
+    const latestProgress = receiptProgressLines.at(-1)
+    const withTransientProgress = latestProgress
+      ? appendRuntimeActivityStep(projectedSteps, {
+          id: `transient:${latestProgress.text}`,
+          kind: 'progress',
+          label: latestProgress.tone === 'error' ? 'Failed' : 'Working',
+          text: latestProgress.text,
+          tone: latestProgress.tone,
+          state: latestProgress.tone === 'error' ? 'failed' : 'running',
+        })
+      : projectedSteps
+
+    if (withTransientProgress.length > 0) return withTransientProgress
+
+    return [
+      {
+        id: `status:${runtimeStatusLine.text}`,
+        kind: 'status',
+        label: runtimeStatusLine.tone === 'error' ? 'Status' : 'Working',
+        text: runtimeStatusLine.text,
+        tone: runtimeStatusLine.tone,
+        state: runtimeStatusLine.tone === 'error' ? 'failed' : 'running',
+      },
+    ]
+  }, [
+    receiptChatContextRow?.latestRunId,
+    receiptProgressLines,
+    receiptRuns,
+    runtimeStatusLine,
+  ])
 
   useEffect(() => {
     setClientChatScope({
@@ -2527,6 +2776,7 @@ export function ChatProvider({
       showBranchCost,
       runtimeStatusLine,
       runtimeStatusLines,
+      runtimeActivitySteps,
     }),
     [
       messages,
@@ -2539,6 +2789,7 @@ export function ChatProvider({
       showBranchCost,
       runtimeStatusLine,
       runtimeStatusLines,
+      runtimeActivitySteps,
     ],
   )
 

@@ -26,6 +26,7 @@ import type {
   FactoryObjectiveMode,
   FactoryObjectivePolicy,
   FactoryObjectiveSeverity,
+  FactoryExecutionPath,
   FactoryTaskRecord,
   FactoryCandidateRecord,
 } from "../../modules/factory";
@@ -82,6 +83,7 @@ import {
   runFactoryLongRunExperiment,
 } from "../experiment";
 import { createFactoryCliRuntime } from "../runtime";
+import { inferObjectiveProfileHint } from "../composer";
 import { terminalTheme } from "../theme";
 import { truncate, type FactoryObjectivePanel } from "../view-model";
 import { readObjectiveAnalysis, renderObjectiveAnalysisText } from "../analyze";
@@ -185,6 +187,15 @@ const parseObjectiveModeFlag = (
   if (!value) return undefined;
   if (value === "delivery" || value === "investigation") return value;
   throw new Error(`--objective-mode must be 'delivery' or 'investigation'`);
+};
+
+const parseExecutionPathFlag = (
+  flags: Flags,
+): FactoryExecutionPath | undefined => {
+  const value = asString(flags, "execution-path")?.trim().toLowerCase();
+  if (!value) return undefined;
+  if (value === "local" || value === "computer") return value;
+  throw new Error("--execution-path must be 'local' or 'computer'");
 };
 
 const parseSeverityFlag = (
@@ -548,8 +559,8 @@ const printFactoryUsage = (subcommand?: string): void => {
           "Factory write / control:",
           "  receipt factory init [--repo-root <path>]",
           "  receipt factory codex-probe [--mode direct|queue|both] [--reply <text>] [--prompt <text>] [--json]",
-          "  receipt factory create --prompt <text> [--objective-mode delivery|investigation] [--severity 1|2|3|4|5]",
-          "  receipt factory compose [--objective <id>] --prompt <text>",
+          "  receipt factory create --prompt <text> [--objective-mode delivery|investigation] [--execution-path local|computer] [--severity 1|2|3|4|5]",
+          "  receipt factory compose [--objective <id>] --prompt <text> [--execution-path local|computer]",
           "  receipt factory note <objective-id> [--message <text>]",
           "  receipt factory react <objective-id> [--message <text>]",
           "  receipt factory promote <objective-id>",
@@ -1284,6 +1295,7 @@ export const handleFactoryCommand = async (
   }
   const json = parseBooleanFlag(flags, "json");
   const objectiveMode = parseObjectiveModeFlag(flags);
+  const executionPath = parseExecutionPathFlag(flags);
   const severity = parseSeverityFlag(flags);
 
   if (subcommand === "init") {
@@ -1471,7 +1483,7 @@ export const handleFactoryCommand = async (
         const explicitChecks = asStrings(flags, "check").flatMap(
           parseChecksInput,
         );
-        const profileId = asString(flags, "profile");
+        const profileId = asString(flags, "profile") ?? inferObjectiveProfileHint(prompt);
         const policyOverride = mergePolicy(
           config.defaultPolicy,
           await readPolicyFile(asString(flags, "policy-file")),
@@ -1489,6 +1501,7 @@ export const handleFactoryCommand = async (
           title: asString(flags, "title"),
           baseHash: asString(flags, "base-hash"),
           objectiveMode,
+          executionPath,
           severity,
           checks,
           channel: asString(flags, "channel"),
@@ -1536,7 +1549,7 @@ export const handleFactoryCommand = async (
         const explicitChecks = asStrings(flags, "check").flatMap(
           parseChecksInput,
         );
-        const profileId = asString(flags, "profile");
+        const profileId = asString(flags, "profile") ?? inferObjectiveProfileHint(prompt);
         const policyOverride = mergePolicy(
           config.defaultPolicy,
           await readPolicyFile(asString(flags, "policy-file")),
@@ -1553,6 +1566,7 @@ export const handleFactoryCommand = async (
           title: asString(flags, "title"),
           baseHash: asString(flags, "base-hash"),
           objectiveMode,
+          executionPath,
           severity,
           checks,
           channel: asString(flags, "channel"),
@@ -1574,7 +1588,7 @@ export const handleFactoryCommand = async (
         const explicitChecks = asStrings(flags, "check").flatMap(
           parseChecksInput,
         );
-        const profileId = asString(flags, "profile");
+        const profileId = asString(flags, "profile") ?? inferObjectiveProfileHint(prompt);
         const policyOverride = mergePolicy(
           config.defaultPolicy,
           await readPolicyFile(asString(flags, "policy-file")),
@@ -1592,6 +1606,7 @@ export const handleFactoryCommand = async (
           title: asString(flags, "title"),
           baseHash: asString(flags, "base-hash"),
           objectiveMode,
+          executionPath,
           severity,
           checks,
           channel: asString(flags, "channel"),

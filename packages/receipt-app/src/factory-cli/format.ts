@@ -106,6 +106,7 @@ export const renderObjectiveHeader = (detail: FactoryObjectiveDetail): ReadonlyA
   `state=${objectiveStateSummary(detail) || detail.phase} slot=${detail.scheduler.slotState}${detail.scheduler.queuePosition ? ` q=${detail.scheduler.queuePosition}` : ""}`,
   `integration=${detail.integration.status}`,
   `mode=${detail.objectiveMode} severity=${detail.severity}`,
+  `execution=${detail.executionPath}`,
   `elapsed=${detail.budgetState.elapsedMinutes}m`,
   `task-runs=${detail.budgetState.taskRunsUsed}/${detail.policy.budgets.maxTaskRuns}`,
   `head=${shortHash(detail.latestCommitHash)}`,

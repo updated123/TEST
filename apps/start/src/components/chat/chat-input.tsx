@@ -81,6 +81,7 @@ export function ChatInput() {
   const {
     branchCost,
     latestAssistantUsage,
+    runtimeStatusLine,
     showBranchCost,
   } = useChatMessages()
   const {
@@ -130,7 +131,10 @@ export function ChatInput() {
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const dragDepthRef = useRef(0)
 
-  const isBusy = status === 'submitted' || status === 'streaming'
+  const isReceiptRuntimeBusy = runtimeStatusLine?.tone === 'muted'
+  const isBusy =
+    status === 'submitted' || status === 'streaming' || isReceiptRuntimeBusy
+  const composerStatus = isReceiptRuntimeBusy ? 'submitted' : status
   const hasPendingUploads = files.some((file) => file.isUploading)
   const usedTokens = resolveCurrentContextTokens(latestAssistantUsage)
   const isContextLimitReached =
@@ -436,7 +440,7 @@ export function ChatInput() {
         canUploadFiles={canUploadFiles}
         uploadUpgradeCallout={uploadUpgradeCallout}
         onFileSelect={handleFileSelect}
-        status={status}
+        status={composerStatus}
         isBusy={isSendBlocked}
         isStudyModeEnabled={isStudyModeEnabled}
         isModeEnforced={isModeEnforced}

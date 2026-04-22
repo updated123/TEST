@@ -127,9 +127,20 @@ describe('app chat context projection', () => {
       {
         runId: 'run-1',
         status: 'completed',
+        displayStatus: 'completed',
         firstTs: 10,
         updatedAt: 21,
         terminal: true,
+        currentStep: expect.objectContaining({
+          label: 'Completed',
+          summary: 'Receipt completed the run.',
+        }),
+        steps: expect.any(Array),
+        progress: expect.objectContaining({
+          text: 'Receipt completed the run.',
+          status: 'completed',
+          updatedAt: 21,
+        }),
       },
     ])
   })
@@ -258,11 +269,118 @@ describe('app chat context projection', () => {
       {
         runId: 'run-1',
         status: 'failed',
+        displayStatus: 'failed',
         firstTs: 10,
         updatedAt: 30,
         terminal: true,
+        currentStep: expect.objectContaining({
+          label: 'Failed',
+          summary: 'structured model call timed out',
+        }),
+        steps: expect.any(Array),
+        progress: expect.objectContaining({
+          text: 'structured model call timed out',
+          status: 'failed',
+          updatedAt: 20,
+        }),
       },
     ])
+  })
+
+  it('projects sanitized runtime activity without raw thoughts or AWS payloads', () => {
+    const sessionStream = 'apps/start/repo123/app-chat/sessions/thread-1'
+    const projection = projectAppChatContextFromReceipts({
+      sessionStream,
+      updatedAt: 80,
+      receipts: [
+        {
+          stream: sessionStream,
+          ts: 10,
+          hash: 'hash-running',
+          globalSeq: 1,
+          body: {
+            type: 'run.status',
+            runId: 'run-1',
+            status: 'running',
+            note: 'Receipt queued job job_abc123.',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 20,
+          hash: 'hash-thought',
+          globalSeq: 2,
+          body: {
+            type: 'thought.logged',
+            runId: 'run-1',
+            iteration: 1,
+            content:
+              'Raw private chain with arn:aws:iam::123456789012:user/example',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 30,
+          hash: 'hash-tool-called',
+          globalSeq: 3,
+          body: {
+            type: 'tool.called',
+            runId: 'run-1',
+            iteration: 1,
+            tool: 'shell',
+            input: {
+              command:
+                'aws sts get-caller-identity && aws ec2 describe-instances --region us-east-1',
+            },
+            summary:
+              'Running command: aws sts get-caller-identity for account 123456789012',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 40,
+          hash: 'hash-tool-observed',
+          globalSeq: 4,
+          body: {
+            type: 'tool.observed',
+            runId: 'run-1',
+            iteration: 1,
+            tool: 'shell',
+            output:
+              '{"Account":"123456789012","Arn":"arn:aws:iam::123456789012:user/example","Reservations":[{"Instances":[{"InstanceId":"i-abc"}]}]}',
+            truncated: false,
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 50,
+          hash: 'hash-progress',
+          globalSeq: 5,
+          body: {
+            type: 'run.status',
+            runId: 'run-1',
+            status: 'running',
+            note: 'Command completed: aws ec2 describe-instances --region us-east-1',
+          },
+        },
+      ],
+    })
+
+    const run = projection?.runs[0]
+    expect(run?.displayStatus).toBe('running')
+    expect(run?.currentStep?.summary).toBe('Listed EC2 instances in us-east-1.')
+    expect(run?.steps.map((step) => step.summary)).toEqual([
+      'Receipt queued the run.',
+      'Reasoning through the next action.',
+      'Checked AWS account scope.',
+      'Collected AWS evidence.',
+      'Listed EC2 instances in us-east-1.',
+    ])
+    const serializedSteps = JSON.stringify(run?.steps)
+    expect(serializedSteps).not.toContain('Raw private chain')
+    expect(serializedSteps).not.toContain('123456789012')
+    expect(serializedSteps).not.toContain('arn:aws')
+    expect(serializedSteps).not.toContain('describe-instances --region')
   })
 
   it('projects only the user request from Receipt supervisor prompts', () => {

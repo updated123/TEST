@@ -106,10 +106,10 @@ const normalizeBody = (value: string): string =>
 const DIAGNOSTIC_INVESTIGATION_RE = /\b(investigate|investigation|debug|diagnose|diagnostic|root cause|triage|look into|find out|figure out|trace|explain why|what is causing|what's causing)\b/i;
 const FAILURE_TERMS_RE = /\b(fail|failing|failed|failure|broken|error|issue|problem|crash|hang|timeout|timed out|not working|regression|flake|flaky|build|test|tests|compile|compilation|lint|ci|deploy)\b/i;
 const EXPLICIT_DELIVERY_RE = /\b(build|fix|implement|add|update|change|refactor|remove|rename|replace|support|ship|create|wire up)\b/i;
-const INVENTORY_PROMPT_RE = /\b(list|show|inventory|enumerate|count|how many|what are|which|describe)\b/i;
-const AWS_RESOURCE_RE = /\b(aws|ec2|instance|instances|container|containers|cluster|clusters|service|services|fargate|s3|bucket|buckets|rds|lambda|vpc|vpcs|subnet|subnets|security group|security groups|nat gateway|nat gateways|load balancer|load balancers|elb|ebs|volume|volumes|snapshot|snapshots|cloudwatch|iam|ecr|ecs|eks)\b/i;
+const INVENTORY_PROMPT_RE = /\b(list|show|inventory|enumerate|count|how many|what are|which|describe|summarize)\b/i;
+const CLOUD_INFRA_RESOURCE_RE = /\b(aws|gcp|azure|cloud|account|accounts|project|projects|subscription|subscriptions|region|regions|zone|zones|instance|instances|vm|vms|node|nodes|container|containers|cluster|clusters|service|services|bucket|buckets|database|databases|queue|queues|topic|topics|function|functions|lambda|bigquery|pubsub|pub\/sub|storage|blob|disk|disks|volume|volumes|snapshot|snapshots|vpc|vnets?|subnet|subnets|security group|security groups|firewall|firewalls|load balancer|load balancers|gateway|gateways|iam|role|roles|policy|policies|secret|secrets|kubernetes|k8s|helm|terraform|eks|ecs|ecr|ec2|rds|s3|cloudwatch|route53|dns)\b/i;
 const QA_REVIEW_RE = /\b(review|verify|verification|validate|validation|regression risk|acceptance|acceptance criteria|ship[- ]?ready|ready to ship|readiness|sign off|sign-off|qa)\b/i;
-const INFRASTRUCTURE_WORK_RE = /\b(cost|billing|bill|spend|usage|permission|permissions|access|role|roles|policy|policies|latency|throughput|quota|limit|limits|throttle|throttling|config|configuration|scaling|alarm|alarms|secret|secrets)\b/i;
+const INFRASTRUCTURE_WORK_RE = /\b(cost|billing|bill|spend|usage|permission|permissions|access|latency|throughput|quota|limit|limits|throttle|throttling|config|configuration|scaling|alarm|alarms|incident|ops|operations|fleet|inventory|compliance|exposure|publicly reachable|network|networking)\b/i;
 const SOFTWARE_SURFACE_RE = /\b(app|repo|repository|code|dashboard|widget|ui|frontend|backend|endpoint|api|component|screen|page|button|form|migration|schema|query|handler|route|controller|typescript|javascript|react|css|html|sql)\b/i;
 
 const compactPrompt = (prompt: string): string =>
@@ -118,10 +118,10 @@ const compactPrompt = (prompt: string): string =>
 export const inferObjectiveProfileHint = (prompt: string): "software" | "infrastructure" | "qa" | undefined => {
   const compact = compactPrompt(prompt).toLowerCase();
   if (!compact) return undefined;
-  const referencesAwsResources = AWS_RESOURCE_RE.test(compact);
-  const looksLikeQaReview = QA_REVIEW_RE.test(compact) && !referencesAwsResources;
+  const referencesCloudResources = CLOUD_INFRA_RESOURCE_RE.test(compact);
+  const looksLikeQaReview = QA_REVIEW_RE.test(compact) && !referencesCloudResources;
   if (looksLikeQaReview) return "qa";
-  const looksLikeInfraWork = referencesAwsResources && (
+  const looksLikeInfraWork = referencesCloudResources && (
     INVENTORY_PROMPT_RE.test(compact)
     || INFRASTRUCTURE_WORK_RE.test(compact)
     || DIAGNOSTIC_INVESTIGATION_RE.test(compact)
@@ -130,7 +130,7 @@ export const inferObjectiveProfileHint = (prompt: string): "software" | "infrast
   ) && !SOFTWARE_SURFACE_RE.test(compact);
   if (looksLikeInfraWork) return "infrastructure";
   if (EXPLICIT_DELIVERY_RE.test(compact)) return "software";
-  if ((DIAGNOSTIC_INVESTIGATION_RE.test(compact) || FAILURE_TERMS_RE.test(compact)) && !referencesAwsResources) {
+  if ((DIAGNOSTIC_INVESTIGATION_RE.test(compact) || FAILURE_TERMS_RE.test(compact)) && !referencesCloudResources) {
     return "software";
   }
   return undefined;

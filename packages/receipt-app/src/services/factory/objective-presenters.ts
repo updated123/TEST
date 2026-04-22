@@ -207,6 +207,7 @@ export const buildObjectiveCardRecord = (input: {
   hasAuthoritativeLiveJob: input.hasAuthoritativeLiveJob,
   objectiveMode: input.state.objectiveMode,
   severity: input.state.severity,
+  executionPath: input.state.execution?.executionPath ?? "local",
   scheduler: {
     slotState: input.slotState,
     queuePosition: input.queuePosition,

@@ -104,6 +104,9 @@ export const initialFactoryState: FactoryState = {
   candidateOrder: [],
   workflow: createFactoryWorkflowState("", 0),
   integration: emptyIntegration(0),
+  execution: {
+    executionPath: "local",
+  },
   scheduler: {},
   planning: undefined,
   investigation: {

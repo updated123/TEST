@@ -185,6 +185,9 @@ export const reduceFactory: Reducer<FactoryState, FactoryEvent> = (state, event)
         severity: event.severity,
         checks: event.checks,
         checksSource: event.checksSource,
+        execution: {
+          executionPath: event.executionPath ?? "local",
+        },
         profile: normalizeFactoryObjectiveProfileSnapshot(event.profile),
         policy: event.policy,
         status: "planning",
@@ -287,6 +290,21 @@ export const reduceFactory: Reducer<FactoryState, FactoryEvent> = (state, event)
           ...state.scheduler,
           controlWakeReason: event.reason,
           controlWakeConsumedAt: event.consumedAt,
+        },
+      };
+    case "objective.execution.updated":
+      return {
+        ...state,
+        updatedAt: event.updatedAt,
+        execution: {
+          executionPath: event.executionPath ?? state.execution.executionPath,
+          snapshot: event.snapshot
+            ? {
+                ...state.execution.snapshot,
+                ...event.snapshot,
+              }
+            : state.execution.snapshot,
+          lease: event.lease ?? state.execution.lease,
         },
       };
     case "task.added": {

@@ -211,6 +211,12 @@ import {
   runFactoryChecks,
 } from "../check-runner";
 import {
+  createLocalExecutionBackend,
+  resolveFactoryExecutionBackend,
+  type FactoryExecutionBackend,
+} from "../execution-backend";
+import { FactoryComputerExecutionUnavailableError } from "../computer";
+import {
   commitFactoryIntegrationMemory,
   commitFactoryInvestigationSynthesisMemory,
   commitFactoryPublishMemory,
@@ -590,6 +596,12 @@ const normalizeObjectiveModeInput = (
   fallback: FactoryObjectiveMode,
 ): FactoryObjectiveMode =>
   value === "investigation" || value === "delivery" ? value : fallback;
+
+const normalizeExecutionPathInput = (
+  value: unknown,
+  fallback: FactoryState["execution"]["executionPath"] = "local",
+): FactoryState["execution"]["executionPath"] =>
+  value === "computer" || value === "local" ? value : fallback;
 
 const normalizeObjectiveSeverityInput = (
   value: unknown,
@@ -1360,6 +1372,7 @@ export class FactoryService {
       input.objectiveMode,
       profile.objectivePolicy.defaultObjectiveMode,
     );
+    const executionPath = normalizeExecutionPathInput(input.executionPath);
     const severity = normalizeObjectiveSeverityInput(
       input.severity,
       profile.objectivePolicy.defaultSeverity,
@@ -1434,6 +1447,7 @@ export class FactoryService {
         severity,
         checks,
         checksSource,
+        executionPath,
         profile,
         policy,
         createdAt,
@@ -2038,6 +2052,7 @@ export class FactoryService {
       severity: input.severity,
       checks: input.checks,
       channel: input.channel,
+      executionPath: input.executionPath,
       policy: input.policy,
       profileId: input.profileId,
       startImmediately: input.startImmediately,
@@ -4226,6 +4241,7 @@ export class FactoryService {
         state = await this.getObjectiveState(parsed.objectiveId);
         task = state.workflow.tasksById[parsed.taskId];
         if (!task) throw new FactoryServiceError(404, "factory task not found");
+        const executionBackend = this.executionBackendForState(state);
         await this.loadFactoryExecutionEvidenceState(parsed, task.prompt);
         const prompt = await this.renderTaskPrompt(state, task, parsed, guidanceHistory);
         await archiveFactoryTaskPrompt({
@@ -4312,7 +4328,7 @@ export class FactoryService {
           },
         };
         try {
-          execution = await this.codexExecutor.run({
+          execution = await executionBackend.runTaskCodex({
             prompt,
             workspacePath: parsed.workspacePath,
             promptPath: parsed.promptPath,
@@ -4357,6 +4373,31 @@ export class FactoryService {
         }
         break;
       } catch (error) {
+        if (error instanceof FactoryComputerExecutionUnavailableError) {
+          const blockedAt = Date.now();
+          const reason = error.message;
+          await commitFactoryTaskMemory(
+            this.memoryTools,
+            state,
+            task,
+            parsed.candidateId,
+            reason,
+            "blocked_runtime_unavailable",
+          );
+          await this.emitObjective(parsed.objectiveId, {
+            type: "task.blocked",
+            objectiveId: parsed.objectiveId,
+            taskId: parsed.taskId,
+            reason,
+            blockedAt,
+          });
+          return {
+            objectiveId: parsed.objectiveId,
+            taskId: parsed.taskId,
+            candidateId: parsed.candidateId,
+            status: "blocked",
+          };
+        }
         if (error instanceof CodexControlSignalError && error.signal.kind === "restart") {
           const restartResult = error.result;
           const structuredLastMessage = parseJsonObjectCandidate(
@@ -4916,6 +4957,40 @@ export class FactoryService {
     });
   }
 
+  private executionBackendForState(state: FactoryState): FactoryExecutionBackend {
+    const execution = state.execution ?? { executionPath: "local" as const };
+    const local = createLocalExecutionBackend({
+      runCodex: (codexInput, control) => this.codexExecutor.run(codexInput, control),
+      runChecks: (commands, workspacePath) => this.runChecks(commands, workspacePath),
+    });
+    return resolveFactoryExecutionBackend({
+      executionPath: execution.executionPath,
+      local,
+      objectiveId: state.objectiveId,
+      currentLease: execution.lease,
+      repoRoot: this.git.repoRoot,
+      onLeaseUpdated: async (lease) => {
+        await this.emitObjective(state.objectiveId, {
+          type: "objective.execution.updated",
+          objectiveId: state.objectiveId,
+          lease,
+          updatedAt: Date.now(),
+        });
+      },
+    });
+  }
+
+  private async runChecksForState(
+    state: FactoryState,
+    commands: ReadonlyArray<string>,
+    workspacePath: string,
+  ): Promise<ReadonlyArray<FactoryCheckResult>> {
+    return this.executionBackendForState(state).runChecks({
+      commands,
+      workspacePath,
+    });
+  }
+
   async applyTaskWorkerResult(payload: FactoryTaskJobPayload, rawResult: Record<string, unknown>): Promise<void> {
     const state = await this.getObjectiveState(payload.objectiveId);
     const task = state.workflow.tasksById[payload.taskId];
@@ -5058,13 +5133,7 @@ export class FactoryService {
       ? rawResult.controllerFallback
       : undefined;
     const checkpointBackedNoop = controllerFallback?.source === "checkpointed_evidence_state";
-    const checkResults = await runFactoryChecks({
-      commands: state.checks,
-      workspacePath: payload.workspacePath,
-      dataDir: this.dataDir,
-      repoRoot: this.git.repoRoot,
-      worktreesDir: this.git.worktreesDir,
-    });
+    const checkResults = await this.runChecksForState(state, state.checks, payload.workspacePath);
     const failedCheck = checkResults.find((check) => !check.ok);
 
     if (payload.executionMode === "isolated") {
@@ -5328,13 +5397,15 @@ export class FactoryService {
       candidateId: parsed.candidateId,
       startedAt,
     });
-    const results = await runFactoryChecks({
-      commands: parsed.checks,
-      workspacePath: parsed.workspacePath,
-      dataDir: this.dataDir,
-      repoRoot: this.git.repoRoot,
-      worktreesDir: this.git.worktreesDir,
-    });
+    let results: ReadonlyArray<FactoryCheckResult>;
+    try {
+      results = await this.runChecksForState(state, parsed.checks, parsed.workspacePath);
+    } catch (error) {
+      if (error instanceof FactoryComputerExecutionUnavailableError) {
+        throw new FactoryServiceError(501, error.message);
+      }
+      throw error;
+    }
     const failed = results.find((result) => !result.ok);
     const raw = JSON.stringify({ results }, null, 2);
     await fs.mkdir(path.dirname(parsed.resultPath), { recursive: true });
@@ -5957,12 +6028,16 @@ export class FactoryService {
       };
       let publishResult: FactoryPublishResult | undefined;
       let lastPublishError: unknown;
+      const executionBackend = this.executionBackendForState(state);
       for (let attempt = 1; attempt <= PUBLISH_MAX_ATTEMPTS; attempt += 1) {
         try {
-          const execution = await this.codexExecutor.run(codexInput, control);
+          const execution = await executionBackend.runPublishCodex(codexInput, control);
           publishResult = await this.resolvePublishWorkerResult(parsed, execution);
           break;
         } catch (err) {
+          if (err instanceof FactoryComputerExecutionUnavailableError) {
+            throw new FactoryServiceError(501, err.message);
+          }
           lastPublishError = err;
           const message = err instanceof Error ? err.message : String(err);
           if (attempt >= PUBLISH_MAX_ATTEMPTS || !this.isRetryablePublishFailureMessage(message)) {
@@ -6334,6 +6409,7 @@ export class FactoryService {
         .map((candidateId) => state.candidates[candidateId])
         .filter((candidate): candidate is FactoryCandidateRecord => Boolean(candidate)),
       integration: state.integration,
+      execution: state.execution,
       recentReceipts: receipts,
       evidenceCards: buildObjectiveEvidenceCards(receipts),
       activity: buildObjectiveActivity(tasks, objectiveJobs, receipts),
@@ -6396,6 +6472,7 @@ export class FactoryService {
       policy: state.policy,
       contextSources: detail.contextSources,
       budgetState: detail.budgetState,
+      execution: detail.execution,
       recentReceipts: summarizeObjectiveReceipts(chain, {
         limit: 40,
         summarizeReceipt: (event) => this.summarizeReceipt(event),

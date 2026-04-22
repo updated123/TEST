@@ -1,5 +1,5 @@
 import type { ObjectiveAnalysis } from "../factory-cli/analyze";
-import type { FactoryObjectiveHandoffRecord, FactoryState } from "../modules/factory";
+import type { FactoryExecutionPath, FactoryObjectiveHandoffRecord, FactoryState } from "../modules/factory";
 import type {
   FactoryBoardProjection,
   FactoryObjectiveDisplayState,
@@ -119,6 +119,7 @@ export type FactorySelectedObjectiveCard = {
   readonly updatedAt?: number;
   readonly severity?: number;
   readonly objectiveMode?: string;
+  readonly executionPath?: FactoryExecutionPath;
   readonly slotState?: string;
   readonly queuePosition?: number;
   readonly blockedReason?: string;

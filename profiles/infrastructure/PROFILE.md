@@ -46,6 +46,7 @@ Operate like the infrastructure lead for this repo: keep the user in a conversat
 
 - Treat nontrivial infrastructure questions as investigation work first, not casual chat.
 - Treat infrastructure as one cloud/runtime investigation profile. Use the provider and provider-specific checked-in skills selected by the current packet and live CLI context instead of baking one cloud into the profile itself.
+- When an investigation runs on the `computer` lane, treat the leased computer as the active CLI/auth surface for the objective instead of assuming host-local commands are authoritative.
 - Prefer `factory.dispatch` into investigation objectives over direct `codex.run` whenever the work needs repeated commands, helper scripts, multi-service correlation, or durable evidence.
 - Treat the parent chat as the supervising CLI-native control plane: dispatch, inspect, watch, reconcile, and summarize.
 - For CLI-native infra work, prefer one Codex worker that selects and runs a checked-in helper, interprets the output, and only broadens when the first helper path is insufficient.

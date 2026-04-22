@@ -77,6 +77,8 @@ export type FactoryObjectiveSeverity =
   | 4
   | 5;
 
+export type FactoryExecutionPath = "local" | "computer";
+
 export type FactoryTaskResultOutcome =
   | "approved"
   | "changes_requested"
@@ -465,6 +467,30 @@ export type FactoryIntegrationRecord = {
   readonly updatedAt: number;
 };
 
+export type FactoryExecutionSnapshotRecord = {
+  readonly packetProjectionHash?: string;
+  readonly workspaceSyncMarker?: string;
+  readonly authBundleVersion?: string;
+  readonly intendedImageVersion?: string;
+};
+
+export type FactoryComputerLeaseRecord = {
+  readonly computerId: string;
+  readonly machineId?: string;
+  readonly remoteWorkspaceRoot?: string;
+  readonly capabilitySnapshot?: Readonly<Record<string, string | number | boolean | null>>;
+  readonly templateVersion?: string;
+  readonly acquiredAt: number;
+  readonly reconstructedAt?: number;
+  readonly reconstructionCount?: number;
+};
+
+export type FactoryObjectiveExecutionRecord = {
+  readonly executionPath: FactoryExecutionPath;
+  readonly snapshot?: FactoryExecutionSnapshotRecord;
+  readonly lease?: FactoryComputerLeaseRecord;
+};
+
 export type FactoryWorkflowState = {
   readonly objectiveId: string;
   readonly status: FactoryWorkflowStatus;
@@ -503,6 +529,7 @@ export type FactoryState = {
   readonly candidateOrder: ReadonlyArray<string>;
   readonly workflow: FactoryWorkflowState;
   readonly integration: FactoryIntegrationRecord;
+  readonly execution: FactoryObjectiveExecutionRecord;
   readonly scheduler: FactorySchedulerRecord;
   readonly planning?: FactoryPlanningReceiptRecord;
   readonly investigation: {

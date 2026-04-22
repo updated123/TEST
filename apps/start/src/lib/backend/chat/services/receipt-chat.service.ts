@@ -20,6 +20,7 @@ import {
   appChatSessionStream,
   recordChatTurnCompleted,
   recordChatTurnFailed,
+  recordChatTurnProgress,
   recordChatTurnStarted,
   resolveReceiptDataDir,
 } from '@/lib/backend/receipt/chat-bridge'
@@ -983,7 +984,6 @@ export class ReceiptChatService extends ServiceMap.Service<
         onAsyncQueued,
         onAsyncSettled,
         headers,
-        consumeSseStream,
         abortSignal,
       }) =>
         Effect.tryPromise({
@@ -1025,7 +1025,10 @@ export class ReceiptChatService extends ServiceMap.Service<
                   },
                 })
 
-                const writeFinalResponse = (finalResponse: string): string => {
+                const writeFinalResponse = (
+                  finalResponse: string,
+                  metadata?: { readonly receiptJobStatus?: string },
+                ): string => {
                   const normalizedFinalResponse =
                     normalizeFinalAnswerForChat(finalResponse)
                   writer.write({
@@ -1050,6 +1053,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                       requestId,
                       model,
                       modelSource: 'receipt-server',
+                      ...metadata,
                       completedAt: Date.now(),
                     },
                   })
@@ -1089,22 +1093,6 @@ export class ReceiptChatService extends ServiceMap.Service<
                   }
                 }
 
-                const finishAcceptedAsyncJob = (): void => {
-                  resolveUsage(undefined)
-                  writer.write({
-                    type: 'finish',
-                    finishReason: 'stop',
-                    messageMetadata: {
-                      threadId,
-                      requestId,
-                      model,
-                      modelSource: 'receipt-server',
-                      receiptAsync: true,
-                      completedAt: Date.now(),
-                    },
-                  })
-                }
-
                 const settleReceiptJobInBackground = (input: {
                   readonly jobId: string
                 }): void => {
@@ -1135,7 +1123,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                           ok: false,
                           finalContent: failureResponse,
                           errorMessage: failureResponse,
-                        })
+                        }).catch(() => undefined)
                         return
                       }
 
@@ -1156,7 +1144,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                         jobId: settledJob.id,
                         ok: true,
                         finalContent: normalizedFinalResponse,
-                      })
+                      }).catch(() => undefined)
                     } catch (error) {
                       const errorMessage = toReadableErrorMessage(error)
                       await recordChatTurnFailed({
@@ -1170,7 +1158,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                         finalContent:
                           'Receipt stopped before completing this response.',
                         errorMessage,
-                      })
+                      }).catch(() => undefined)
                     }
                   })()
                 }
@@ -1254,14 +1242,125 @@ export class ReceiptChatService extends ServiceMap.Service<
                     route,
                     userText,
                   }).catch(() => undefined)
+                  await recordChatTurnProgress({
+                    threadId,
+                    runId: requestId,
+                    summary: initialProgressSummary,
+                  }).catch(() => undefined)
                   await onAsyncQueued?.({
                     jobId: enqueuedJobId,
                     initialContent: '',
                   })
                   settleReceiptJobInBackground({ jobId: enqueuedJobId })
-                  finishAcceptedAsyncJob()
+
+                  // Keep the chat transport open for Receipt-backed work. The
+                  // progress subscriber follows both job state and receipt-log
+                  // appends while the waiter owns terminal completion, so the
+                  // UI gets live updates instead of a one-shot queued notice.
+                  const progressAbortController = new AbortController()
+                  const relayAbort = () => progressAbortController.abort()
+                  abortSignal?.addEventListener('abort', relayAbort, { once: true })
+                  let lastRecordedProgressSummary = initialProgressSummary
+                  const writeJobProgress = (
+                    summary: string,
+                    job: ReceiptJob,
+                  ): void => {
+                    const normalizedSummary = summary.trim()
+                    writeProgress({
+                      text: normalizedSummary,
+                      tone: receiptProgressTone(job),
+                      jobId: job.id,
+                      status: job.status,
+                      updatedAt: Date.now(),
+                    })
+                    if (
+                      normalizedSummary &&
+                      normalizedSummary !== lastRecordedProgressSummary
+                    ) {
+                      lastRecordedProgressSummary = normalizedSummary
+                      void recordChatTurnProgress({
+                        threadId,
+                        runId: requestId,
+                        summary: normalizedSummary,
+                      }).catch(() => undefined)
+                    }
+                  }
+                  const progressStream = subscribeToReceiptJobProgress({
+                    serverUrl,
+                    jobId: enqueuedJobId,
+                    sessionStream,
+                    initialRunId: requestId,
+                    initialSummary: initialProgressSummary,
+                    abortSignal: progressAbortController.signal,
+                    onProgress: writeJobProgress,
+                  })
+
+                  try {
+                    const settledJob = await waitForReceiptJob({
+                      serverUrl,
+                      initialJobId: enqueuedJobId,
+                      abortSignal,
+                      onProgress: writeJobProgress,
+                    })
+                    const finalStatus = settledJob.status
+                    const finalResponse = await resolveReceiptFinalResponse({
+                      job: settledJob,
+                      serverUrl,
+                      abortSignal,
+                    })
+
+                    if (finalStatus !== 'completed') {
+                      const failureResponse =
+                        formatReceiptJobFailureResponse(settledJob)
+                      await recordChatTurnFailed({
+                        threadId,
+                        runId: requestId,
+                        errorMessage: failureResponse,
+                      }).catch(() => undefined)
+                      await onAsyncSettled?.({
+                        jobId: settledJob.id,
+                        ok: false,
+                        finalContent: failureResponse,
+                        errorMessage: failureResponse,
+                      }).catch(() => undefined)
+                      writeFinalResponse(failureResponse, {
+                        receiptJobStatus: finalStatus,
+                      })
+                      return
+                    }
+
+                    if (!finalResponse) {
+                      throw new Error(
+                        'Receipt job completed without a final response',
+                      )
+                    }
+
+                    const normalizedFinalResponse =
+                      normalizeFinalAnswerForChat(finalResponse)
+                    await recordChatTurnCompleted({
+                      threadId,
+                      runId: requestId,
+                      assistantText: normalizedFinalResponse,
+                    }).catch(() => undefined)
+                    await onAsyncSettled?.({
+                      jobId: settledJob.id,
+                      ok: true,
+                      finalContent: normalizedFinalResponse,
+                    }).catch(() => undefined)
+                    writeFinalResponse(normalizedFinalResponse)
+                  } finally {
+                    progressAbortController.abort()
+                    abortSignal?.removeEventListener('abort', relayAbort)
+                    await progressStream.catch(() => undefined)
+                  }
                 } catch (error) {
                   resolveUsage(undefined)
+                  if (
+                    enqueuedJobId &&
+                    (abortSignal?.aborted || isAbortError(error))
+                  ) {
+                    return
+                  }
                   throw error
                 }
               },
@@ -1271,7 +1370,6 @@ export class ReceiptChatService extends ServiceMap.Service<
               response: createUIMessageStreamResponse({
                 headers,
                 stream,
-                consumeSseStream,
               }),
               totalUsage,
               providerMetadata: Promise.resolve(undefined),

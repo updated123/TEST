@@ -6,6 +6,7 @@ import type {
   FactoryBudgetState,
   FactoryCandidateRecord,
   FactoryObjectiveContractRecord,
+  FactoryExecutionPath,
   FactoryInvestigationReport,
   FactoryInvestigationSynthesisRecord,
   FactoryInvestigationTaskReport,
@@ -124,6 +125,7 @@ export type FactoryObjectiveInput = {
   readonly severity?: FactoryObjectiveSeverity;
   readonly checks?: ReadonlyArray<string>;
   readonly channel?: string;
+  readonly executionPath?: FactoryExecutionPath;
   readonly policy?: FactoryObjectivePolicy;
   readonly profileId?: string;
   readonly startImmediately?: boolean;
@@ -138,6 +140,7 @@ export type FactoryObjectiveComposeInput = {
   readonly severity?: FactoryObjectiveSeverity;
   readonly checks?: ReadonlyArray<string>;
   readonly channel?: string;
+  readonly executionPath?: FactoryExecutionPath;
   readonly policy?: FactoryObjectivePolicy;
   readonly profileId?: string;
   readonly startImmediately?: boolean;
@@ -321,6 +324,7 @@ export type FactoryObjectiveCard = {
   readonly hasAuthoritativeLiveJob?: boolean;
   readonly objectiveMode: FactoryObjectiveMode;
   readonly severity: FactoryObjectiveSeverity;
+  readonly executionPath: FactoryExecutionPath;
   readonly scheduler: {
     readonly slotState: FactoryObjectiveSlotState;
     readonly queuePosition?: number;
@@ -383,6 +387,7 @@ export type FactoryObjectiveDetail = FactoryObjectiveCard & {
   readonly tasks: ReadonlyArray<FactoryTaskView>;
   readonly candidates: ReadonlyArray<FactoryCandidateRecord>;
   readonly integration: FactoryState["integration"];
+  readonly execution: FactoryState["execution"];
   readonly recentReceipts: ReadonlyArray<{
     readonly type: string;
     readonly hash: string;
@@ -513,6 +518,7 @@ export type FactoryDebugProjection = {
   readonly policy: FactoryNormalizedObjectivePolicy;
   readonly contextSources: FactoryContextSources;
   readonly budgetState: FactoryBudgetState;
+  readonly execution: FactoryState["execution"];
   readonly recentReceipts: ReadonlyArray<{
     readonly type: string;
     readonly hash: string;

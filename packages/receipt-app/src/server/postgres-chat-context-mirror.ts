@@ -188,14 +188,14 @@ const upsertProjection = async (input: {
       ${null},
       ${latestRunId},
       ${input.projection.source.lastGlobalSeq},
-      ${JSON.stringify(input.projection)},
+      ${input.projection},
       ${generationStatus},
       ${threadMirror?.visibility ?? "visible"},
       ${threadMirror?.pinned ?? false},
       ${threadMirror?.model ?? null},
       ${threadMirror?.reasoningEffort ?? null},
       ${threadMirror?.responseStyle ?? null},
-      ${JSON.stringify(threadMirror?.activeChildByParent ?? {})},
+      ${threadMirror?.activeChildByParent ?? {}},
       ${threadMirror?.branchVersion ?? 1},
       ${threadMirror?.shareId ?? null},
       ${threadMirror?.shareStatus ?? null},
@@ -203,7 +203,7 @@ const upsertProjection = async (input: {
       ${threadMirror?.allowAttachments ?? null},
       ${threadMirror?.userSetTitle ?? null},
       ${threadMirror?.modeId ?? null},
-      ${JSON.stringify(threadMirror?.disabledToolKeys ?? [])},
+      ${threadMirror?.disabledToolKeys ?? []},
       ${threadMirror?.contextWindowMode ?? "standard"}
     )
     on conflict (stream) do update

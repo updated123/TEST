@@ -385,6 +385,7 @@ const OverviewPanel = ({
     <Box marginTop={1} flexWrap="wrap">
       <MetricCell label="Mode" value={labelize(detail.objectiveMode)} />
       <MetricCell label="Severity" value={String(detail.severity)} />
+      <MetricCell label="Execution" value={labelize(detail.executionPath)} />
     </Box>
     <Box marginTop={1} flexDirection="column">
       <Text bold color={tone("text")}>Initiating profile</Text>

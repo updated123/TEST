@@ -895,6 +895,15 @@ export class ChatOrchestratorService extends ServiceMap.Service<
                 assistantBuffer,
                 responseMessage,
               )
+              const receiptJobStatus =
+                responseMessage.metadata &&
+                typeof responseMessage.metadata === 'object' &&
+                'receiptJobStatus' in responseMessage.metadata &&
+                typeof responseMessage.metadata.receiptJobStatus === 'string'
+                  ? responseMessage.metadata.receiptJobStatus
+                  : undefined
+              const receiptJobFailed =
+                receiptJobStatus != null && receiptJobStatus !== 'completed'
 
               if (receiptAsyncQueued) {
                 if (wideEvent) {
@@ -908,7 +917,7 @@ export class ChatOrchestratorService extends ServiceMap.Service<
                 return
               }
 
-              const ok = assistantBuffer.text.length > 0
+              const ok = assistantBuffer.text.length > 0 && !receiptJobFailed
               const persistedGeneration = await Promise.all([
                 streamMetrics.current?.totalUsage ?? Promise.resolve(undefined),
                 streamMetrics.current?.providerMetadata ?? Promise.resolve(undefined),
@@ -972,6 +981,8 @@ export class ChatOrchestratorService extends ServiceMap.Service<
                 generationAnalytics: persistedGeneration,
                 errorMessage: isAborted
                   ? GENERIC_ASSISTANT_FAILURE_MESSAGE
+                  : receiptJobFailed
+                    ? assistantBuffer.text || GENERIC_ASSISTANT_FAILURE_MESSAGE
                   : ok
                     ? undefined
                     : GENERIC_ASSISTANT_FAILURE_MESSAGE,

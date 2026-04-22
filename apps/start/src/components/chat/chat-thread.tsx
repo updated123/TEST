@@ -1,8 +1,16 @@
 // Renders chat messages and keeps scroll pinned to the latest user message.
-import { memo, useCallback, useMemo } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import type { RefObject } from 'react'
 import { isReasoningUIPart } from 'ai'
 import type { UIMessage } from 'ai'
+import Brain from 'lucide-react/dist/esm/icons/brain'
+import CheckCircle2 from 'lucide-react/dist/esm/icons/check-circle-2'
+import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down'
+import CircleDashed from 'lucide-react/dist/esm/icons/circle-dashed'
+import Loader2 from 'lucide-react/dist/esm/icons/loader-2'
+import Terminal from 'lucide-react/dist/esm/icons/terminal'
+import Wrench from 'lucide-react/dist/esm/icons/wrench'
+import XCircle from 'lucide-react/dist/esm/icons/x-circle'
 import { useChatMessageActions, useChatMessages } from './chat-context'
 import { ChatMessage } from './chat-message'
 import { usePinToLastUserMessage } from '@receipt/chat-scroll'
@@ -16,6 +24,28 @@ type BranchSelectorState = {
   parentMessageId: string
   optionMessageIds: readonly string[]
   selectedMessageId: string
+}
+
+type ChatRuntimeActivityStep = {
+  readonly id: string
+  readonly kind:
+    | 'status'
+    | 'thinking'
+    | 'action'
+    | 'tool'
+    | 'progress'
+    | 'memory'
+    | 'validation'
+    | 'final'
+  readonly label: string
+  readonly text: string
+  readonly tone: 'muted' | 'error'
+  readonly state?: 'queued' | 'running' | 'completed' | 'failed'
+}
+
+type ChatRuntimeStatusLine = {
+  readonly text: string
+  readonly tone: 'muted' | 'error'
 }
 
 type ChatThreadMessageRowProps = {
@@ -130,6 +160,142 @@ function hasVisibleAssistantContent(message: UIMessage | undefined): boolean {
   })
 }
 
+function RuntimeActivityIcon({
+  kind,
+  state,
+}: {
+  kind: string
+  state?: string
+}) {
+  if (state === 'failed') return <XCircle className="size-3.5" aria-hidden />
+  if (state === 'completed') {
+    return <CheckCircle2 className="size-3.5" aria-hidden />
+  }
+  if (kind === 'thinking') return <Brain className="size-3.5" aria-hidden />
+  if (kind === 'tool') return <Wrench className="size-3.5" aria-hidden />
+  if (kind === 'progress') return <Terminal className="size-3.5" aria-hidden />
+  if (state === 'running') {
+    return <Loader2 className="size-3.5 animate-spin" aria-hidden />
+  }
+  return <CircleDashed className="size-3.5" aria-hidden />
+}
+
+function RuntimeActivityList({
+  steps,
+}: {
+  steps: readonly ChatRuntimeActivityStep[]
+}) {
+  return (
+    <ol
+      aria-live="polite"
+      aria-atomic="false"
+      className="flex min-w-0 flex-col gap-1.5"
+    >
+      {steps.map((step, index) => {
+        const isLatest = index === steps.length - 1
+        return (
+          <li
+            key={step.id}
+            className={
+              step.tone === 'error'
+                ? 'flex min-w-0 items-start gap-2 text-xs text-destructive'
+                : isLatest
+                  ? 'flex min-w-0 items-start gap-2 text-xs text-foreground-strong'
+                  : 'flex min-w-0 items-start gap-2 text-xs text-muted-foreground/70'
+            }
+          >
+            <span
+              className={
+                isLatest && step.tone !== 'error'
+                  ? 'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground shadow-sm'
+                  : 'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full text-current'
+              }
+            >
+              <RuntimeActivityIcon kind={step.kind} state={step.state} />
+            </span>
+            <span className="min-w-0">
+              <span className="sr-only">{step.label}: </span>
+              <span className="break-words">{step.text}</span>
+            </span>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+function normalizeActivityText(value: string): string {
+  return value.replace(/\s+/g, ' ').trim().replace(/\.$/, '').toLowerCase()
+}
+
+function compactRuntimeActivitySteps(
+  steps: readonly ChatRuntimeActivityStep[],
+): readonly ChatRuntimeActivityStep[] {
+  const seen = new Set<string>()
+  const compacted: ChatRuntimeActivityStep[] = []
+
+  for (const step of steps) {
+    const text = step.text.trim()
+    if (!text) continue
+    const key = `${step.kind}:${step.state ?? 'none'}:${normalizeActivityText(text)}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    compacted.push({ ...step, text })
+  }
+
+  return compacted.slice(-6)
+}
+
+function RuntimeThinkingPanel({
+  steps,
+  statusLine,
+  isStreaming,
+}: {
+  steps: readonly ChatRuntimeActivityStep[]
+  statusLine?: ChatRuntimeStatusLine
+  isStreaming: boolean
+}) {
+  const [isExpanded, setIsExpanded] = useState(true)
+  const visibleSteps = useMemo(() => compactRuntimeActivitySteps(steps), [steps])
+  const latestStep = visibleSteps.at(-1)
+  const hasError =
+    statusLine?.tone === 'error' || visibleSteps.some((step) => step.tone === 'error')
+  const title = hasError ? 'Stopped' : 'Thinking'
+  const summary =
+    latestStep?.text ??
+    statusLine?.text ??
+    (isStreaming ? 'Preparing the next step.' : 'Finished thinking.')
+
+  return (
+    <div className="min-w-0 flex-1 py-0.5">
+      <button
+        type="button"
+        className="group/thinking flex max-w-full items-center gap-1.5 text-left text-sm text-muted-foreground transition-colors hover:text-foreground"
+        aria-expanded={isExpanded}
+        onClick={() => setIsExpanded((current) => !current)}
+      >
+        <span className="font-medium">{title}</span>
+        <span className="min-w-0 truncate text-muted-foreground/80">
+          {summary}
+        </span>
+        <ChevronDown
+          className={
+            isExpanded
+              ? 'size-4 shrink-0 text-muted-foreground/70 transition-transform'
+              : '-rotate-90 size-4 shrink-0 text-muted-foreground/70 transition-transform'
+          }
+          aria-hidden
+        />
+      </button>
+      {isExpanded && visibleSteps.length > 0 ? (
+        <div className="mt-3 border-l border-border/70 pl-3">
+          <RuntimeActivityList steps={visibleSteps} />
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export function ChatThread() {
   const {
     messages,
@@ -139,6 +305,7 @@ export function ChatThread() {
     branchSelectorsByAnchorMessageId,
     runtimeStatusLine,
     runtimeStatusLines,
+    runtimeActivitySteps,
   } = useChatMessages()
   const {
     regenerateMessage,
@@ -332,41 +499,14 @@ export function ChatThread() {
                   isAnimating
                   size={36}
                   className="flex size-9 items-center justify-center"
+                  shimmerClassName="shimmer-unified"
                   aria-hidden="true"
                 />
-                {runtimeStatusLines.length > 0 && (
-                  <ol
-                    aria-live="polite"
-                    aria-atomic="false"
-                    className="flex min-w-0 flex-col gap-1"
-                  >
-                    {runtimeStatusLines.map((line, index) => {
-                      const isLatest = index === runtimeStatusLines.length - 1
-                      return (
-                        <li
-                          key={`${line.text}-${index}`}
-                          className={
-                            line.tone === 'error'
-                              ? 'flex min-w-0 items-start gap-2 text-xs text-destructive'
-                              : isLatest
-                                ? 'flex min-w-0 items-start gap-2 text-xs text-muted-foreground'
-                                : 'flex min-w-0 items-start gap-2 text-xs text-muted-foreground/70'
-                          }
-                        >
-                          <span
-                            className={
-                              isLatest
-                                ? 'mt-[0.45em] size-1.5 shrink-0 rounded-full bg-current'
-                                : 'mt-[0.45em] size-1 shrink-0 rounded-full bg-current'
-                            }
-                            aria-hidden="true"
-                          />
-                          <span className="min-w-0 break-words">{line.text}</span>
-                        </li>
-                      )
-                    })}
-                  </ol>
-                )}
+                <RuntimeThinkingPanel
+                  steps={runtimeActivitySteps}
+                  statusLine={runtimeStatusLines.at(-1) ?? runtimeStatusLine}
+                  isStreaming={isStreaming}
+                />
               </div>
             </div>
             {/*
@@ -377,17 +517,11 @@ export function ChatThread() {
       )}
       {runtimeStatusLine && !showThinking && (
         <div className="mx-auto w-full max-w-2xl px-1 py-2">
-          <p
-            aria-live="polite"
-            aria-atomic="true"
-            className={
-              runtimeStatusLine.tone === 'error'
-                ? 'text-xs text-destructive'
-                : 'text-xs text-muted-foreground'
-            }
-          >
-            {runtimeStatusLine.text}
-          </p>
+          <RuntimeThinkingPanel
+            steps={runtimeActivitySteps}
+            statusLine={runtimeStatusLine}
+            isStreaming={isStreaming}
+          />
         </div>
       )}
       <div ref={contentEndRef} aria-hidden style={{ height: 0 }} />

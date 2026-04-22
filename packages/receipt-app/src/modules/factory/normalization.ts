@@ -7,6 +7,8 @@ import {
 import type {
   FactoryCandidateRecord,
   FactoryCheckResult,
+  FactoryComputerLeaseRecord,
+  FactoryExecutionPath,
   FactoryIntegrationRecord,
   FactoryInvestigationSynthesisRecord,
   FactoryInvestigationTaskReport,
@@ -34,6 +36,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const normalizeObjectiveMode = (value: unknown): FactoryObjectiveMode =>
   value === "investigation" ? "investigation" : "delivery";
+
+const normalizeExecutionPath = (value: unknown): FactoryExecutionPath =>
+  value === "computer" ? "computer" : "local";
 
 const normalizeDispatchActionList = (value: unknown): ReadonlyArray<FactoryProfileDispatchAction> => {
   if (!Array.isArray(value)) return DEFAULT_FACTORY_OBJECTIVE_PROFILE.actionPolicy.allowedDispatchActions;
@@ -138,6 +143,39 @@ const normalizeIntegration = (value: unknown, updatedAt: number): FactoryIntegra
 
 const normalizeScheduler = (value: unknown): FactorySchedulerRecord =>
   isRecord(value) ? value as FactorySchedulerRecord : {};
+
+const normalizeComputerLeaseRecord = (value: unknown): FactoryComputerLeaseRecord | undefined => {
+  if (!isRecord(value)) return undefined;
+  const computerId = typeof value.computerId === "string" && value.computerId.trim().length > 0
+    ? value.computerId.trim()
+    : typeof value.leaseId === "string" && value.leaseId.trim().length > 0
+      ? value.leaseId.trim()
+      : undefined;
+  const acquiredAt = typeof value.acquiredAt === "number" && Number.isFinite(value.acquiredAt)
+    ? value.acquiredAt
+    : undefined;
+  if (!computerId || acquiredAt === undefined) return undefined;
+  return {
+    computerId,
+    machineId: typeof value.machineId === "string" && value.machineId.trim().length > 0 ? value.machineId.trim() : undefined,
+    remoteWorkspaceRoot: typeof value.remoteWorkspaceRoot === "string" && value.remoteWorkspaceRoot.trim().length > 0
+      ? value.remoteWorkspaceRoot.trim()
+      : undefined,
+    capabilitySnapshot: isRecord(value.capabilitySnapshot)
+      ? value.capabilitySnapshot as Readonly<Record<string, string | number | boolean | null>>
+      : undefined,
+    templateVersion: typeof value.templateVersion === "string" && value.templateVersion.trim().length > 0
+      ? value.templateVersion.trim()
+      : undefined,
+    acquiredAt,
+    reconstructedAt: typeof value.reconstructedAt === "number" && Number.isFinite(value.reconstructedAt)
+      ? value.reconstructedAt
+      : undefined,
+    reconstructionCount: typeof value.reconstructionCount === "number" && Number.isFinite(value.reconstructionCount)
+      ? Math.max(0, Math.floor(value.reconstructionCount))
+      : undefined,
+  };
+};
 
 const normalizeWaitRecord = (value: unknown): FactoryWaitRecord | undefined => {
   if (!isRecord(value)) return undefined;
@@ -470,6 +508,26 @@ export const normalizeFactoryState = (state: FactoryState): FactoryState => {
       updatedAt: workflowUpdatedAt,
     },
     integration: normalizeIntegration(state.integration, state.updatedAt),
+    execution: {
+      executionPath: normalizeExecutionPath(state.execution?.executionPath),
+      snapshot: isRecord(state.execution?.snapshot)
+        ? {
+            packetProjectionHash: typeof state.execution.snapshot.packetProjectionHash === "string"
+              ? state.execution.snapshot.packetProjectionHash
+              : undefined,
+            workspaceSyncMarker: typeof state.execution.snapshot.workspaceSyncMarker === "string"
+              ? state.execution.snapshot.workspaceSyncMarker
+              : undefined,
+            authBundleVersion: typeof state.execution.snapshot.authBundleVersion === "string"
+              ? state.execution.snapshot.authBundleVersion
+              : undefined,
+            intendedImageVersion: typeof state.execution.snapshot.intendedImageVersion === "string"
+              ? state.execution.snapshot.intendedImageVersion
+              : undefined,
+          }
+        : undefined,
+      lease: normalizeComputerLeaseRecord(state.execution?.lease),
+    },
     scheduler: normalizeScheduler(state.scheduler),
     investigation: normalizeInvestigation(state.investigation),
     latestHandoff: normalizeObjectiveHandoff(state.latestHandoff),

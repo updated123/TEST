@@ -261,6 +261,7 @@ export const evalSoftwareHandoffJsonSchema = {
     "testsRun",
     "selfReview",
     "likelyFailureModes",
+    "rollbackNotes",
     "nextSteps",
   ],
   properties: {
@@ -287,7 +288,10 @@ export const computerUseActionDecisionSchema = z.object({
 export const computerUseActionDecisionJsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["kind"],
+  // Codex structured outputs use the Responses API strict schema contract:
+  // every declared property must also be listed in `required`. Empty strings
+  // represent unused action fields while preserving the app-level zod contract.
+  required: ["kind", "target", "text", "url", "reasoning"],
   properties: {
     kind: { type: "string", enum: ["click", "type", "navigate", "wait"] },
     target: { type: "string" },
