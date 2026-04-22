@@ -557,6 +557,7 @@ export class LocalCodexExecutor implements CodexExecutor {
         let controlSignal: CodexControlSignal | undefined;
         let stalled = false;
         let stallMessage = "";
+        let childClosed = false;
         let progressAt: number | undefined;
         let latestEventType: string | undefined;
         let latestEventText: string | undefined;
@@ -711,7 +712,7 @@ export class LocalCodexExecutor implements CodexExecutor {
           ? (async () => {
             let completionSignalMtimeMs: number | undefined;
             let completionStableSince: number | undefined;
-            while (child.exitCode === null && !child.killed && !completionTriggered) {
+            while (!childClosed && !child.killed && !completionTriggered) {
               const structuredSignal = prefersStructuredCompletion
                 ? await readStructuredCompletionSignal(completionSignalPath)
                 : undefined;
@@ -751,7 +752,7 @@ export class LocalCodexExecutor implements CodexExecutor {
           : undefined;
 
         const stallLoop = (async () => {
-          while (child.exitCode === null && !child.killed && !completionTriggered) {
+          while (!childClosed && !child.killed && !completionTriggered) {
             for (const candidatePath of activityFilePaths) {
               const nextMtimeMs = await fileContentMtimeMs(candidatePath);
               const previousMtimeMs = activityFileMtimes.get(candidatePath);
@@ -781,7 +782,7 @@ export class LocalCodexExecutor implements CodexExecutor {
         const pollSignal = control?.pollSignal;
         const abortLoop = shouldAbort || pollSignal
           ? (async () => {
-            while (child.exitCode === null && !child.killed) {
+            while (!childClosed && !child.killed) {
               const nextSignal = pollSignal ? await pollSignal() : undefined;
               if (nextSignal) {
                 controlSignal = nextSignal;
@@ -801,6 +802,7 @@ export class LocalCodexExecutor implements CodexExecutor {
         const result = await new Promise<CodexRunResult>((resolve, reject) => {
           child.on("error", reject);
           child.on("close", async (code, signal) => {
+            childClosed = true;
             clearTimeout(timer);
             if (completionKillTimer) clearTimeout(completionKillTimer);
             if (stallKillTimer) clearTimeout(stallKillTimer);
