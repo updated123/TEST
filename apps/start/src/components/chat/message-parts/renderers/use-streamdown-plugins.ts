@@ -14,6 +14,68 @@ let mathStylesHrefPromise: Promise<string> | undefined
 let streamdownPluginsPromise: Promise<PluginConfig> | undefined
 let cachedStreamdownPlugins: PluginConfig | undefined
 
+const mermaidFencePattern = /(^|\n)```(?:\s*)mermaid(?:\s*\n|$)/i
+const looseMermaidLabelPattern = /(^|\n)\s*mermaid\s*\n\s*(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram|stateDiagram-v2|erDiagram|gantt|journey|gitGraph|pie|mindmap|timeline|quadrantChart|xychart-beta|block-beta|architecture-beta|C4Context)\b/i
+const mermaidStartDirectivePattern = /^\s*(?:flowchart|graph|sequenceDiagram|classDiagram|stateDiagram|stateDiagram-v2|erDiagram|gantt|journey|gitGraph|pie|mindmap|timeline|quadrantChart|xychart-beta|block-beta|architecture-beta|C4Context)\b/i
+
+export function containsMermaidFence(text: string | undefined): boolean {
+  return Boolean(
+    text &&
+      (mermaidFencePattern.test(text) || looseMermaidLabelPattern.test(text)),
+  )
+}
+
+export function normalizeLooseMermaidBlocks(text: string): string {
+  if (!looseMermaidLabelPattern.test(text)) return text
+
+  const lines = text.split(/\r?\n/)
+  const output: string[] = []
+  let index = 0
+
+  while (index < lines.length) {
+    const line = lines[index] ?? ''
+    const nextLine = lines[index + 1] ?? ''
+
+    if (
+      line.trim().toLowerCase() === 'mermaid' &&
+      mermaidStartDirectivePattern.test(nextLine)
+    ) {
+      output.push('```mermaid')
+      index += 1
+
+      while (index < lines.length) {
+        const diagramLine = lines[index] ?? ''
+        const hasDiagramContent = output.at(-1) !== '```mermaid'
+
+        if (diagramLine.trim() === '' && hasDiagramContent) {
+          output.push('```')
+          output.push(diagramLine)
+          index += 1
+          break
+        }
+
+        if (/^\s{0,3}#{1,6}\s+\S/.test(diagramLine) && hasDiagramContent) {
+          output.push('```')
+          break
+        }
+
+        output.push(diagramLine)
+        index += 1
+      }
+
+      if (output.at(-1) !== '```' && index >= lines.length) {
+        output.push('```')
+      }
+      continue
+    }
+
+    output.push(line)
+    index += 1
+  }
+
+  return output.join('\n')
+}
+
 async function ensureStylesheet(href: string): Promise<void> {
   if (typeof document === 'undefined') return
 
@@ -118,10 +180,13 @@ async function loadStreamdownPlugins(): Promise<PluginConfig> {
  * shared avoids per-message syntax checks while still deferring the heavy
  * diagram/math stack until after first load.
  */
-export function useStreamdownPlugins(): PluginConfig | undefined {
+export function useStreamdownPlugins(input?: {
+  eager?: boolean
+}): PluginConfig | undefined {
   const [plugins, setPlugins] = useState<PluginConfig | undefined>(
     cachedStreamdownPlugins,
   )
+  const eager = input?.eager === true
 
   useEffect(() => {
     if (cachedStreamdownPlugins) {
@@ -131,8 +196,11 @@ export function useStreamdownPlugins(): PluginConfig | undefined {
 
     let cancelled = false
 
-    void waitForPageSettled()
-      .then(() => loadStreamdownPlugins())
+    const loadPlugins = eager
+      ? loadStreamdownPlugins()
+      : waitForPageSettled().then(() => loadStreamdownPlugins())
+
+    void loadPlugins
       .then((nextPlugins) => {
         if (cancelled) return
 
@@ -148,7 +216,7 @@ export function useStreamdownPlugins(): PluginConfig | undefined {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [eager])
 
   return plugins
 }

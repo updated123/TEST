@@ -7,7 +7,11 @@ import type {
   AssistantPartRenderContext,
   AssistantPartRenderer,
 } from '../types'
-import { useStreamdownPlugins } from './use-streamdown-plugins'
+import {
+  containsMermaidFence,
+  normalizeLooseMermaidBlocks,
+  useStreamdownPlugins,
+} from './use-streamdown-plugins'
 import { chatStreamdownRemarkPlugins } from './streamdown-remark-plugins'
 
 function AssistantTextPart({
@@ -17,7 +21,10 @@ function AssistantTextPart({
   isMessageStreaming: boolean
   text: string
 }) {
-  const streamdownPlugins = useStreamdownPlugins()
+  const normalizedText = normalizeLooseMermaidBlocks(text)
+  const streamdownPlugins = useStreamdownPlugins({
+    eager: containsMermaidFence(normalizedText),
+  })
 
   return (
     <Streamdown
@@ -33,7 +40,7 @@ function AssistantTextPart({
       }
       className="chat-streamdown min-w-0 max-w-full break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
     >
-      {text || '\u00a0'}
+      {normalizedText || '\u00a0'}
     </Streamdown>
   )
 }

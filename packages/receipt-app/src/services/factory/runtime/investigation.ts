@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { FactoryState, FactoryTaskRecord } from "../../../modules/factory";
 
 export const resolveTaskBaseCommit = (
@@ -12,6 +13,9 @@ export const resolveTaskBaseCommit = (
 };
 
 export const taskPromptPath = (workspacePath: string, targetPath: string): string => {
-  void workspacePath;
+  const relative = path.relative(workspacePath, targetPath);
+  if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+    return relative.replace(/\\/g, "/");
+  }
   return targetPath;
 };

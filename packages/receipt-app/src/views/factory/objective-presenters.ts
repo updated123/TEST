@@ -1,4 +1,4 @@
-import { buildFactoryProjection, type FactoryObjectivePhase, type FactoryState } from "../../modules/factory";
+import { DEFAULT_FACTORY_EXECUTION_PATH, buildFactoryProjection, type FactoryObjectivePhase, type FactoryState } from "../../modules/factory";
 import type {
   FactoryObjectiveCard,
   FactoryObjectiveDetail,
@@ -214,7 +214,7 @@ export const toFactoryStateSelectedObjectiveCard = (
     updatedAt: state.updatedAt,
     severity: state.severity,
     objectiveMode: state.objectiveMode,
-    executionPath: state.execution?.executionPath ?? "local",
+    executionPath: state.execution?.executionPath ?? DEFAULT_FACTORY_EXECUTION_PATH,
     slotState: state.scheduler.slotState,
     blockedReason: state.blockedReason,
     integrationStatus: state.integration.status,

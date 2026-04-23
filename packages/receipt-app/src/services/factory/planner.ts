@@ -290,9 +290,17 @@ export const planObjectiveReact = (
     && state.status !== "blocked"
   );
 
+  // Monitor follow-ups can approve a newer candidate after an earlier candidate
+  // has already validated. Keep integrating approved non-noop candidates before
+  // promotion so every delivery task reaches a terminal state.
+  const integrationCanAcceptApprovedCandidate =
+    state.integration.status === "idle"
+    || state.integration.status === "conflicted"
+    || state.integration.status === "validated"
+    || state.integration.status === "ready_to_promote";
   const integrationCandidate = (
     projection.activeTasks.length === 0
-    && (state.integration.status === "idle" || state.integration.status === "conflicted")
+    && integrationCanAcceptApprovedCandidate
   )
     ? nextApprovedIntegrationCandidate(state)
     : undefined;

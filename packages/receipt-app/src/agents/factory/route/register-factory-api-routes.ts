@@ -141,11 +141,6 @@ export const registerFactoryApiRoutes = (input: {
     try {
       const body = await readRecordBody(req, (message) => new FactoryServiceError(400, message));
       const prompt = optionalTrimmedString(body.prompt);
-      const executionPath = optionalTrimmedString(body.executionPath) === "computer"
-        ? "computer"
-        : optionalTrimmedString(body.executionPath) === "local"
-          ? "local"
-          : undefined;
       if (!prompt) return navigationError(req, 400, "Enter a chat message or slash command.");
 
       const request = readWorkbenchRequest(req);
@@ -226,7 +221,6 @@ export const registerFactoryApiRoutes = (input: {
               prompt: command.prompt,
               objectiveMode: requestedObjectiveMode,
               profileId: targetProfileId,
-              executionPath,
             });
             const dispatchRunId = await writeObjectiveDispatchToSession({
               agentRuntime: input.agentRuntime,

@@ -117,7 +117,12 @@ const summarizeMountedEvidenceMetrics = (
   return summaryMetrics;
 };
 
-const DIRECT_EVIDENCE_COMMAND_RE = /\baws\b|python3 - <<['"]?PY['"]?|subprocess\.check_output\(\['aws'/i;
+// Direct command recovery is intentionally narrow. Bootstrap probes often use
+// generic Python heredocs to inspect the task packet; treating every heredoc as
+// investigation evidence lets checkpoint recovery approve a task that never ran
+// the requested audit. Only commands that visibly target AWS/AWS SDK evidence
+// collection are promoted into evidence records.
+const DIRECT_EVIDENCE_COMMAND_RE = /\baws\b|subprocess\.(?:check_output|run)\(\s*\[\s*['"]aws['"]|(?:boto3|botocore|aws_)/i;
 const BOOTSTRAP_COMMAND_RE = /sed -n|memory\.cjs|SKILL|CONTEXT PACK|TASK CONTEXT SUMMARY|find .*SKILL\.md|rg --files/i;
 
 const isDirectEvidenceCommand = (command: string): boolean =>
@@ -374,7 +379,9 @@ export const extractInvestigationHelperEvidence = async (input: {
 
   const addHelperOutput = (helperOutput: Record<string, unknown>, command: string): void => {
     const helperSummary = optionalTrimmedString(helperOutput.summary);
-    if (helperSummary && !summary) summary = helperSummary;
+    const helperStatus = optionalTrimmedString(helperOutput.status);
+    const helperSucceeded = !helperStatus || /^(ok|success|completed)$/i.test(helperStatus);
+    if (helperSummary && (helperSucceeded || !summary)) summary = helperSummary;
     const normalizedHelperReport = normalizeInvestigationReport({
       conclusion: helperSummary ?? "Captured helper evidence.",
       evidence: [],
@@ -398,7 +405,7 @@ export const extractInvestigationHelperEvidence = async (input: {
       ? normalizedHelperReport.evidenceRecords
       : [];
     const strictHelperEvidence = input.strictHelperEvidence === true;
-    if (strictHelperEvidence && (!Array.isArray(helperOutput.evidenceRecords) || normalizedEvidenceRecords.length !== helperOutput.evidenceRecords.length)) {
+    if (strictHelperEvidence && helperSucceeded && (!Array.isArray(helperOutput.evidenceRecords) || normalizedEvidenceRecords.length !== helperOutput.evidenceRecords.length)) {
       throw new Error(`checked-in helper output missing strict evidenceRecords for command: ${clipText(command, 160) ?? command}`);
     }
     for (const record of normalizedEvidenceRecords) {
@@ -410,22 +417,27 @@ export const extractInvestigationHelperEvidence = async (input: {
     const normalizedScripts = normalizedHelperReport.scriptsRun.length > 0
       ? normalizedHelperReport.scriptsRun
       : [];
-    if (strictHelperEvidence && (!Array.isArray(helperOutput.scriptsRun) || normalizedScripts.length !== helperOutput.scriptsRun.length)) {
+    if (strictHelperEvidence && helperSucceeded && (!Array.isArray(helperOutput.scriptsRun) || normalizedScripts.length !== helperOutput.scriptsRun.length)) {
       throw new Error(`checked-in helper output missing strict scriptsRun for command: ${clipText(command, 160) ?? command}`);
     }
+    const fallbackScriptStatus = helperSucceeded
+      ? "ok" as const
+      : helperStatus === "warning"
+        ? "warning" as const
+        : "error" as const;
     const effectiveScripts = normalizedScripts.length > 0
       ? normalizedScripts
       : [{
-          command: clipText(command, 280) ?? command,
+          command,
           summary: helperSummary ?? "Captured checked-in helper output.",
-          status: "ok" as const,
+          status: fallbackScriptStatus,
         }];
     for (const script of effectiveScripts) {
-      const commandKey = clipText(script.command, 280) ?? script.command;
+      const commandKey = script.command;
       if (seenScripts.has(commandKey)) continue;
       seenScripts.add(commandKey);
       scriptsRun.push({
-        command: commandKey,
+        command: script.command,
         summary: script.summary,
         status: script.status,
       });
@@ -465,11 +477,11 @@ export const extractInvestigationHelperEvidence = async (input: {
     if (!isDirectEvidenceCommand(command)) return;
     const parsedOutput = parseJsonObjectCandidate(aggregatedOutput);
     const summary = summarizeDirectCommandOutput(parsedOutput, aggregatedOutput);
-    const commandKey = clipText(command, 280) ?? command;
+    const commandKey = command;
     if (!seenScripts.has(commandKey)) {
       seenScripts.add(commandKey);
       scriptsRun.push({
-        command: commandKey,
+        command,
         summary,
         status: exitCode === undefined ? "warning" : exitCode === 0 ? "ok" : "error",
       });

@@ -145,6 +145,227 @@ describe('app chat context projection', () => {
     ])
   })
 
+  it('projects terminal objective handoffs appended to the app chat session', () => {
+    const sessionStream = 'apps/start/repo123/app-chat/sessions/thread-1'
+    const runId = 'run_objective_handoff_objective_123_handoff_1'
+    const projection = projectAppChatContextFromReceipts({
+      sessionStream,
+      updatedAt: 5000,
+      receipts: [
+        {
+          stream: sessionStream,
+          ts: 10,
+          hash: 'hash-user',
+          globalSeq: 1,
+          body: {
+            type: 'problem.set',
+            runId: 'run-original',
+            problem: 'Run an audit',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 40,
+          hash: 'hash-wrapper-final',
+          globalSeq: 2,
+          body: {
+            type: 'response.finalized',
+            runId: 'run-original',
+            content: [
+              'Tracking Factory objective `objective_123`: Infrastructure audit.',
+              '',
+              'Controller is reconciling the objective handoff before the next pass.',
+              '',
+              'Live progress and the final report should come from the Receipt objective projection, not another chat polling loop.',
+            ].join('\n'),
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 41,
+          hash: 'hash-objective-problem',
+          globalSeq: 3,
+          body: {
+            type: 'problem.set',
+            runId,
+            problem: 'Objective handoff for Infrastructure audit',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 42,
+          hash: 'hash-objective-bound',
+          globalSeq: 4,
+          body: {
+            type: 'thread.bound',
+            runId,
+            objectiveId: 'objective_123',
+            chatId: 'thread-1',
+            reason: 'dispatch_update',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 43,
+          hash: 'hash-objective-handoff',
+          globalSeq: 5,
+          body: {
+            type: 'objective.handoff',
+            runId,
+            objectiveId: 'objective_123',
+            title: 'Infrastructure audit',
+            status: 'completed',
+            summary: 'Top 10 findings are ready.',
+            renderedBody: '## Infrastructure audit\n\nTop 10 findings are ready.',
+            handoffKey: 'handoff_1',
+            sourceUpdatedAt: 42,
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 44,
+          hash: 'hash-objective-final',
+          globalSeq: 6,
+          body: {
+            type: 'response.finalized',
+            runId,
+            content: '## Infrastructure audit\n\nTop 10 findings are ready.',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 45,
+          hash: 'hash-objective-status',
+          globalSeq: 7,
+          body: {
+            type: 'run.status',
+            runId,
+            status: 'completed',
+            note: 'objective completed handoff',
+          },
+        },
+      ],
+    })
+
+    expect(projection?.conversation.map((message) => ({
+      role: message.role,
+      text: message.text,
+      runId: message.runId,
+    }))).toEqual([
+      {
+        role: 'user',
+        text: 'Run an audit',
+        runId: 'run-original',
+      },
+      {
+        role: 'assistant',
+        text: '## Infrastructure audit\n\nTop 10 findings are ready.',
+        runId,
+      },
+    ])
+    expect(projection?.runs.find((run) => run.runId === runId)).toMatchObject({
+      status: 'completed',
+      displayStatus: 'completed',
+      terminal: true,
+    })
+    expect(projection?.runs.find((run) => run.runId === runId)?.steps.map((step) => step.summary)).toEqual([
+      'Objective report is ready.',
+    ])
+  })
+
+  it('projects objective handoff output even before response.finalized mirror arrives', () => {
+    const sessionStream = 'apps/start/repo123/app-chat/sessions/thread-1'
+    const runId = 'run_objective_handoff_objective_123_handoff_1'
+    const projection = projectAppChatContextFromReceipts({
+      sessionStream,
+      updatedAt: 5000,
+      receipts: [
+        {
+          stream: sessionStream,
+          ts: 10,
+          hash: 'hash-user',
+          globalSeq: 1,
+          body: {
+            type: 'problem.set',
+            runId: 'run-original',
+            problem: 'Run an audit',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 40,
+          hash: 'hash-objective-problem',
+          globalSeq: 2,
+          body: {
+            type: 'problem.set',
+            runId,
+            problem: 'Objective handoff for Infrastructure audit',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 41,
+          hash: 'hash-objective-bound',
+          globalSeq: 3,
+          body: {
+            type: 'thread.bound',
+            runId,
+            objectiveId: 'objective_123',
+            chatId: 'thread-1',
+            reason: 'dispatch_update',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 42,
+          hash: 'hash-objective-handoff',
+          globalSeq: 4,
+          body: {
+            type: 'objective.handoff',
+            runId,
+            objectiveId: 'objective_123',
+            title: 'Infrastructure audit',
+            status: 'completed',
+            summary: 'Top 10 findings are ready.',
+            renderedBody: '## Infrastructure audit\n\nTop 10 findings are ready.',
+            handoffKey: 'handoff_1',
+            sourceUpdatedAt: 42,
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 43,
+          hash: 'hash-objective-status',
+          globalSeq: 5,
+          body: {
+            type: 'run.status',
+            runId,
+            status: 'completed',
+            note: 'objective completed handoff',
+          },
+        },
+      ],
+    })
+
+    expect(projection?.conversation.map((message) => ({
+      role: message.role,
+      text: message.text,
+      runId: message.runId,
+    }))).toEqual([
+      {
+        role: 'user',
+        text: 'Run an audit',
+        runId: 'run-original',
+      },
+      {
+        role: 'assistant',
+        text: '## Infrastructure audit\n\nTop 10 findings are ready.',
+        runId,
+      },
+    ])
+    expect(projection?.bindings.objectiveId).toBe('objective_123')
+  })
+
   it('keeps automatic continuation notices out of projected conversation history', () => {
     const sessionStream = 'apps/start/repo123/app-chat/sessions/thread-1'
     const runStream = `${sessionStream}/runs/run-1`
@@ -423,5 +644,137 @@ describe('app chat context projection', () => {
         ],
       },
     ])
+  })
+
+  it('projects profile handoff progress with goal and queued job context', () => {
+    const sessionStream = 'apps/start/repo123/app-chat/sessions/thread-1'
+    const projection = projectAppChatContextFromReceipts({
+      sessionStream,
+      receipts: [
+        {
+          stream: sessionStream,
+          ts: 10,
+          hash: 'hash-handoff',
+          globalSeq: 1,
+          body: {
+            type: 'profile.handoff',
+            runId: 'run-1',
+            fromProfileId: 'generalist',
+            toProfileId: 'software',
+            reason: 'Software owns UI fixes.',
+            goal: 'Remove hardcoded tiles from chat home page.',
+            currentState: 'The request was received in chat.',
+            doneWhen: 'The hardcoded tiles are gone.',
+            nextRunId: 'run-software',
+            nextJobId: 'job-software',
+          },
+        },
+      ],
+    })
+
+    expect(projection?.runs[0]?.currentStep).toMatchObject({
+      label: 'Handoff',
+      summary:
+        'Handed off to software; for Remove hardcoded tiles from chat home page; queued job job-software.',
+      state: 'running',
+      jobId: 'job-software',
+    })
+  })
+
+  it('projects durable thinking, delegation, and child progress receipts', () => {
+    const sessionStream = 'apps/start/repo123/app-chat/sessions/thread-1'
+    const projection = projectAppChatContextFromReceipts({
+      sessionStream,
+      updatedAt: 90,
+      receipts: [
+        {
+          stream: sessionStream,
+          ts: 10,
+          hash: 'hash-context',
+          globalSeq: 1,
+          body: {
+            type: 'context.pruned',
+            runId: 'run-1',
+            iteration: 2,
+            mode: 'soft',
+            before: 18000,
+            after: 8500,
+            note: 'soft trim applied',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 20,
+          hash: 'hash-validation',
+          globalSeq: 2,
+          body: {
+            type: 'validation.report',
+            runId: 'run-1',
+            iteration: 2,
+            gate: 'model_json',
+            ok: true,
+            summary: 'native structured action parsed',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 30,
+          hash: 'hash-tool-started',
+          globalSeq: 3,
+          body: {
+            type: 'tool.called',
+            runId: 'run-1',
+            iteration: 2,
+            tool: 'agent.delegate',
+            input: {
+              agentId: 'inspector',
+            },
+            summary: 'started',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 40,
+          hash: 'hash-delegated',
+          globalSeq: 4,
+          body: {
+            type: 'agent.delegated',
+            runId: 'run-1',
+            subJobId: 'job_child',
+            delegatedTo: 'inspector',
+            task: 'read-only audit',
+            summary: 'Delegated read-only audit to inspector.',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 50,
+          hash: 'hash-merged',
+          globalSeq: 5,
+          body: {
+            type: 'subagent.merged',
+            runId: 'run-1',
+            subJobId: 'job_child',
+            subRunId: 'run_child',
+            task: 'read-only audit',
+            summary: 'Inspector returned audit notes.',
+          },
+        },
+      ],
+    })
+
+    expect(projection?.runs[0]?.steps.map((step) => step.summary)).toEqual([
+      'soft trim applied (9,500 chars trimmed).',
+      'native structured action parsed',
+      'started',
+      'Delegated read-only audit to inspector.',
+      'Inspector returned audit notes.',
+    ])
+    expect(projection?.runs[0]?.currentStep).toEqual(
+      expect.objectContaining({
+        label: 'Merged',
+        jobId: 'job_child',
+      }),
+    )
   })
 })

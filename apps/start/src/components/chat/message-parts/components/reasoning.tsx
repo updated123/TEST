@@ -21,7 +21,11 @@ import {
   streamdownStreamingComponents,
 } from '../renderers/streamdown-components'
 import { chatStreamdownRemarkPlugins } from '../renderers/streamdown-remark-plugins'
-import { useStreamdownPlugins } from '../renderers/use-streamdown-plugins'
+import {
+  containsMermaidFence,
+  normalizeLooseMermaidBlocks,
+  useStreamdownPlugins,
+} from '../renderers/use-streamdown-plugins'
 import { ReasoningMotionIcon } from './reasoning-motion-icon'
 
 type ReasoningTriggerProps = {
@@ -53,7 +57,10 @@ function ReasoningPanel({
 }: ReasoningPanelProps) {
   const [text, setText] = useState(textRef.current)
   const [isStreaming, setIsStreaming] = useState(isStreamingRef.current)
-  const streamdownPlugins = useStreamdownPlugins()
+  const normalizedText = normalizeLooseMermaidBlocks(text)
+  const streamdownPlugins = useStreamdownPlugins({
+    eager: containsMermaidFence(normalizedText),
+  })
 
   useEffect(() => {
     // Sidebar content is stored as a ReactNode snapshot in context, so this panel
@@ -102,7 +109,7 @@ function ReasoningPanel({
           }
           className="min-w-0 max-w-full break-words text-[14px] ltr:pr-3 rtl:pl-3 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
         >
-          {text || '\u00a0'}
+          {normalizedText || '\u00a0'}
         </Streamdown>
       </div>
     </>

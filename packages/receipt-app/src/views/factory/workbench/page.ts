@@ -936,7 +936,19 @@ const renderSummarySection = (
   routeContext: FactoryWorkbenchRouteContext,
 ): string => {
   const objective = section.objective;
-  const currentRunStatus = section.focus?.status ?? section.currentRun?.status ?? objective?.status ?? "idle";
+  const objectiveTerminalStatus = objective && (
+    objective.status === "completed"
+    || objective.status === "failed"
+    || objective.status === "canceled"
+    || objective.status === "blocked"
+  )
+    ? objective.status
+    : undefined;
+  const currentRunStatus = objectiveTerminalStatus
+    ?? section.focus?.status
+    ?? section.currentRun?.status
+    ?? objective?.status
+    ?? "idle";
   const currentRunLabel = titleCaseLabel(currentRunStatus) || "Idle";
   const currentRunTitle = section.focus?.title
     ?? objective?.title

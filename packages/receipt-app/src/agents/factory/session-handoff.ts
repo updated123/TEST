@@ -6,7 +6,8 @@ import type { Runtime } from "@receipt/core/runtime";
 import { makeEventId, optionalTrimmedString } from "../../framework/http";
 import { agentRunStream } from "../agent.streams";
 import type { AgentCmd, AgentEvent, AgentState } from "../../modules/agent";
-import { factoryChatSessionStream } from "../../services/factory-chat-profiles";
+import { APP_CHAT_PROFILE_ID } from "../app/chat-context";
+import { factoryChatSessionStream, repoKeyForRoot } from "../../services/factory-chat-profiles";
 import { renderObjectiveHandoffMessage } from "./chat-items";
 
 export type ObjectiveHandoffView = {
@@ -36,6 +37,15 @@ export type ObjectiveHandoffView = {
     readonly handoffKey: string;
     readonly sourceUpdatedAt: number;
   };
+};
+
+type ObjectiveProgressReceiptView = {
+  readonly type: string;
+  readonly hash?: string;
+  readonly ts?: number;
+  readonly summary: string;
+  readonly taskId?: string;
+  readonly candidateId?: string;
 };
 
 type ObjectiveHandoffPresence = {
@@ -239,10 +249,170 @@ export const writeObjectiveHandoffToSession = async (input: {
   readonly chatId: string;
   readonly objective: ObjectiveHandoffView;
 }): Promise<void> => {
+  await writeObjectiveHandoffEventsToSession({
+    agentRuntime: input.agentRuntime,
+    sessionStream: factoryChatSessionStream(input.repoRoot, input.profileId, input.chatId),
+    chatId: input.chatId,
+    objective: input.objective,
+  });
+};
+
+const appChatSessionStream = (repoRoot: string, chatId: string): string =>
+  `apps/start/${repoKeyForRoot(repoRoot)}/${APP_CHAT_PROFILE_ID}/sessions/${encodeURIComponent(chatId)}`;
+
+/**
+ * App chat and Factory profile chat are separate Receipt sessions with the same
+ * visible thread id. Terminal objective reports must be written to app-chat too
+ * because the Start UI subscribes to that projection for the conversation.
+ */
+export const writeObjectiveHandoffToAppChatSession = async (input: {
+  readonly agentRuntime: Runtime<AgentCmd, AgentEvent, AgentState>;
+  readonly repoRoot: string;
+  readonly chatId: string;
+  readonly objective: ObjectiveHandoffView;
+}): Promise<void> => {
+  await writeObjectiveHandoffEventsToSession({
+    agentRuntime: input.agentRuntime,
+    sessionStream: appChatSessionStream(input.repoRoot, input.chatId),
+    chatId: input.chatId,
+    objective: input.objective,
+  });
+};
+
+const objectiveTrackingRunId = (objectiveId: string): string =>
+  `run_objective_tracking_${objectiveId}`;
+
+const objectiveProgressNote = (
+  objective: Pick<ObjectiveHandoffView, "objectiveId" | "title" | "status" | "phase" | "latestSummary" | "summary" | "nextAction">,
+): string => [
+  `Tracking Factory objective ${objective.objectiveId}: ${objective.title}.`,
+  `Status: ${objective.status}${objective.phase && objective.phase !== objective.status ? ` (${objective.phase})` : ""}.`,
+  objective.latestSummary ?? objective.summary ?? objective.nextAction,
+].filter((line): line is string => Boolean(optionalTrimmedString(line))).join("\n\n");
+
+const sanitizeObjectiveProgressSummary = (receipt: ObjectiveProgressReceiptView): string | undefined => {
+  const summary = optionalTrimmedString(receipt.summary);
+  if (!summary) return undefined;
+  if (receipt.type === "objective.handoff") return undefined;
+  if (/^Objective (?:created|control wake|slot)/i.test(summary)) return undefined;
+  if (/^Objective completed/i.test(summary)) return undefined;
+  if (/^Objective .*handoff/i.test(summary)) return undefined;
+  if (/^Remote Codex started on computer/i.test(summary)) return summary;
+  if (receipt.taskId && !summary.startsWith(receipt.taskId)) return `${receipt.taskId}: ${summary}`;
+  return summary;
+};
+
+const objectiveProgressActivityNotes = (
+  receipts: ReadonlyArray<ObjectiveProgressReceiptView> | undefined,
+): ReadonlyArray<string> => {
+  const seen = new Set<string>();
+  const notes: string[] = [];
+  for (const receipt of receipts ?? []) {
+    const note = sanitizeObjectiveProgressSummary(receipt);
+    if (!note || seen.has(note)) continue;
+    seen.add(note);
+    notes.push(note);
+  }
+  // Keep the app-chat loading panel readable while still showing the same kind
+  // of durable step timeline that normal chat runs get from native AgentEvents.
+  return notes.slice(-10);
+};
+
+/**
+ * While an objective is still active, app-chat needs a durable run.status row
+ * so the Start UI keeps showing progress after the original /api/chat stream
+ * has returned. The terminal report is still written by
+ * writeObjectiveHandoffToAppChatSession once Factory emits a final handoff.
+ */
+export const writeObjectiveProgressToAppChatSession = async (input: {
+  readonly agentRuntime: Runtime<AgentCmd, AgentEvent, AgentState>;
+  readonly repoRoot: string;
+  readonly chatId: string;
+  readonly objective: Pick<ObjectiveHandoffView, "objectiveId" | "title" | "status" | "phase" | "latestSummary" | "summary" | "nextAction">;
+  readonly recentReceipts?: ReadonlyArray<ObjectiveProgressReceiptView>;
+}): Promise<void> => {
+  const sessionStream = appChatSessionStream(input.repoRoot, input.chatId);
+  const runId = objectiveTrackingRunId(input.objective.objectiveId);
+  const runStream = agentRunStream(sessionStream, runId);
+  const note = objectiveProgressNote(input.objective);
+  const chain = await input.agentRuntime.chain(sessionStream);
+  const hasBinding = chain.some((receipt) =>
+    receipt.body.type === "thread.bound"
+    && receipt.body.runId === runId
+    && receipt.body.objectiveId === input.objective.objectiveId
+    && receipt.body.chatId === input.chatId,
+  );
+  const latestStatus = [...chain].reverse().find((receipt) =>
+    receipt.body.type === "run.status"
+    && receipt.body.runId === runId,
+  )?.body;
+  const statusUnchanged = latestStatus?.type === "run.status"
+    && latestStatus.status === "running"
+    && latestStatus.note === note;
+  const activityNotes = objectiveProgressActivityNotes(input.recentReceipts);
+  const existingNotes = new Set(chain
+    .filter((receipt) =>
+      receipt.body.type === "run.status"
+      && receipt.body.runId === runId
+      && receipt.body.note,
+    )
+    .map((receipt) => receipt.body.type === "run.status" ? receipt.body.note : undefined)
+    .filter((item): item is string => Boolean(item)));
+  const events: AgentEvent[] = [
+    ...(!hasBinding
+      ? [{
+          type: "thread.bound" as const,
+          runId,
+          agentId: "orchestrator",
+          objectiveId: input.objective.objectiveId,
+          chatId: input.chatId,
+          reason: "dispatch_update" as const,
+        }]
+      : []),
+    ...activityNotes
+      .filter((activityNote) => !existingNotes.has(activityNote))
+      .map((activityNote) => ({
+        type: "run.status" as const,
+        runId,
+        agentId: "orchestrator",
+        status: "running" as const,
+        note: activityNote,
+      })),
+    ...(!statusUnchanged
+      ? [{
+          type: "run.status" as const,
+          runId,
+          agentId: "orchestrator",
+          status: "running" as const,
+          note,
+        }]
+      : []),
+  ];
+  if (events.length === 0) return;
+  for (const event of events) {
+    await input.agentRuntime.execute(runStream, {
+      type: "emit",
+      eventId: makeEventId(runStream),
+      event,
+    });
+    await input.agentRuntime.execute(sessionStream, {
+      type: "emit",
+      eventId: makeEventId(sessionStream),
+      event,
+    });
+  }
+};
+
+const writeObjectiveHandoffEventsToSession = async (input: {
+  readonly agentRuntime: Runtime<AgentCmd, AgentEvent, AgentState>;
+  readonly sessionStream: string;
+  readonly chatId: string;
+  readonly objective: ObjectiveHandoffView;
+}): Promise<void> => {
   const handoff = buildObjectiveHandoffPayload(input.objective);
   if (!handoff) return;
   const renderedHandoff = renderObjectiveHandoffMessage(handoff);
-  const sessionStream = factoryChatSessionStream(input.repoRoot, input.profileId, input.chatId);
+  const sessionStream = input.sessionStream;
   const sessionChain = await input.agentRuntime.chain(sessionStream);
   const latestSessionHandoff = [...sessionChain].reverse().find((receipt) =>
     receipt.body.type === "objective.handoff"

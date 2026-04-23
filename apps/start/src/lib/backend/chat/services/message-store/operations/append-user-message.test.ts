@@ -1,14 +1,14 @@
-import type { UIMessage } from 'ai'
 import { Effect } from 'effect'
 import { describe, expect, it, vi } from 'vitest'
+import type { IncomingUserMessage } from '@/lib/backend/chat/domain/schemas'
 import { makeAppendUserMessageOperation } from './append-user-message'
 
-function makeUserMessage(id = 'msg-user-1'): UIMessage {
+function makeUserMessage(id = 'msg-user-1'): IncomingUserMessage {
   return {
     id,
     role: 'user',
     parts: [{ type: 'text', text: 'hello' }],
-  } as UIMessage
+  }
 }
 
 function makeThreadRow() {
@@ -22,6 +22,24 @@ function makeThreadRow() {
 }
 
 function makeAppendUserMessage(input: { insertError: unknown }) {
+  type MockTransaction = {
+    run: ReturnType<typeof vi.fn>
+    mutate: {
+      attachment: {
+        update: ReturnType<typeof vi.fn>
+      }
+      message: {
+        insert: ReturnType<typeof vi.fn>
+      }
+      thread: {
+        update: ReturnType<typeof vi.fn>
+      }
+    }
+  }
+  type MockDatabase = {
+    transaction: ReturnType<typeof vi.fn>
+  }
+
   const tx = {
     run: vi
       .fn()
@@ -39,16 +57,16 @@ function makeAppendUserMessage(input: { insertError: unknown }) {
         update: vi.fn(),
       },
     },
-  }
+  } satisfies MockTransaction
   const db = {
-    transaction: vi.fn((callback: (tx: typeof tx) => Promise<void>) =>
+    transaction: vi.fn((callback: (tx: MockTransaction) => Promise<void>) =>
       callback(tx),
     ),
-  }
+  } satisfies MockDatabase
   const appendUserMessage = makeAppendUserMessageOperation({
     zeroDatabase: {
       getOrFail: Effect.succeed(db),
-      withDatabase: (withDatabaseRun: (db: typeof db) => unknown) =>
+      withDatabase: (withDatabaseRun: (db: MockDatabase) => unknown) =>
         withDatabaseRun(db),
     } as never,
     attachmentRag: {

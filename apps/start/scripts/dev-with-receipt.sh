@@ -6,6 +6,9 @@ ROOT_DIR="$(cd "${APP_DIR}/../.." && pwd)"
 WEB_PORT="${PORT:-3000}"
 RECEIPT_PORT="${RECEIPT_PORT:-8787}"
 ZERO_CACHE_URL="${VITE_ZERO_CACHE_URL:-http://localhost:4848}"
+# Primary sync port from URL; zero-cache also binds replica-monitor on primary+1
+# (same convention as scripts/start-all.sh).
+ZERO_CACHE_PRIMARY_PORT="${ZERO_CACHE_URL##*:}"
 DEVTOOLS_PORT="${TANSTACK_DEVTOOLS_PORT:-42069}"
 
 declare -a CHILD_PIDS=()
@@ -57,7 +60,7 @@ stop_repo_owned_listener() {
 
 clear_port_conflicts() {
   local port
-  for port in "${WEB_PORT}" "${RECEIPT_PORT}" "${DEVTOOLS_PORT}" "${ZERO_CACHE_URL##*:}"; do
+  for port in "${WEB_PORT}" "${RECEIPT_PORT}" "${DEVTOOLS_PORT}" "${ZERO_CACHE_PRIMARY_PORT}" "$((ZERO_CACHE_PRIMARY_PORT + 1))"; do
     local pids
     pids="$(listeners_on_port "${port}")"
     if [[ -z "${pids}" ]]; then

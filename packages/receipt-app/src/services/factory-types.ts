@@ -64,6 +64,7 @@ export type FactoryTerminalRenderArtifact = {
 export type FactoryTerminalRenderInput = {
   readonly objectiveId: string;
   readonly title: string;
+  readonly prompt?: string;
   readonly objectiveMode: FactoryObjectiveMode;
   readonly status: FactoryObjectiveHandoffRecord["status"];
   readonly summary: string;

@@ -1,4 +1,5 @@
 import type { QueueJob } from "../../adapters/sqlite-queue";
+import { DEFAULT_FACTORY_EXECUTION_PATH } from "../../modules/factory";
 import type { FactoryEvent, FactoryState, FactoryTaskRecord } from "../../modules/factory";
 import { CONTROL_RECEIPT_TYPES } from "../../engine/runtime/control-receipts";
 import type {
@@ -207,7 +208,7 @@ export const buildObjectiveCardRecord = (input: {
   hasAuthoritativeLiveJob: input.hasAuthoritativeLiveJob,
   objectiveMode: input.state.objectiveMode,
   severity: input.state.severity,
-  executionPath: input.state.execution?.executionPath ?? "local",
+  executionPath: input.state.execution?.executionPath ?? DEFAULT_FACTORY_EXECUTION_PATH,
   scheduler: {
     slotState: input.slotState,
     queuePosition: input.queuePosition,

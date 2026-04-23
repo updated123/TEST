@@ -60,6 +60,7 @@ import {
   createFactoryServiceRuntime,
   createFactoryWorkerHandlers,
 } from "../services/factory-runtime";
+import { createFactoryTerminalRenderer } from "../services/factory/terminal-renderer";
 import {
   createFactoryLocalWorker,
   scheduleFactoryObjectiveReconcileOnJobChange,
@@ -90,7 +91,11 @@ import {
   pollLatestChangeSeq,
 } from "../db/client";
 import { resolveObjectiveChatBinding } from "../db/projectors";
-import { writeObjectiveHandoffToSession } from "../agents/factory/session-handoff";
+import {
+  writeObjectiveHandoffToAppChatSession,
+  writeObjectiveHandoffToSession,
+  writeObjectiveProgressToAppChatSession,
+} from "../agents/factory/session-handoff";
 import {
   codexActivityKey,
   createAppDurableBackend,
@@ -193,6 +198,33 @@ const isTerminalObjectiveStatus = (status: unknown): boolean =>
   status === "blocked" ||
   status === "canceled" ||
   status === "failed";
+
+const mirrorObjectiveProgressToAppChat = async (objectiveId: string): Promise<void> => {
+  const service = factoryServiceRef;
+  if (!service) return;
+  const detail = await service.getObjective(objectiveId).catch(() => undefined);
+  if (!detail) return;
+  const profileId = detail.profile.rootProfileId?.trim();
+  if (!profileId) return;
+  const binding = await resolveObjectiveChatBinding(DATA_DIR, objectiveId, profileId);
+  if (!binding) return;
+  if (isTerminalObjectiveStatus(detail.status)) return;
+  await writeObjectiveProgressToAppChatSession({
+    agentRuntime,
+    repoRoot: WORKSPACE_ROOT,
+    chatId: binding.chatId,
+    objective: {
+      objectiveId: detail.objectiveId,
+      title: detail.title,
+      status: detail.status,
+      phase: detail.phase ?? detail.status,
+      latestSummary: detail.latestSummary,
+      nextAction: detail.nextAction,
+    },
+    recentReceipts: detail.recentReceipts,
+  });
+  scheduleAppChatMirrorSync();
+};
 
 const shouldQueueFactoryObjectiveAudit = async (
   objectiveId: string,
@@ -598,6 +630,7 @@ const { service: factoryService } = createFactoryServiceRuntime({
         await redriveQueuedJobRef.current?.(job);
       }
     : undefined,
+  terminalRenderer: createFactoryTerminalRenderer({ llmText }),
   onObjectiveHandoff: async (input) => {
     const binding = await resolveObjectiveChatBinding(DATA_DIR, input.objectiveId, input.profileId);
     if (!binding) return;
@@ -614,6 +647,19 @@ const { service: factoryService } = createFactoryServiceRuntime({
         latestHandoff: input.handoff,
       },
     });
+    await writeObjectiveHandoffToAppChatSession({
+      agentRuntime,
+      repoRoot: WORKSPACE_ROOT,
+      chatId: binding.chatId,
+      objective: {
+        objectiveId: input.objectiveId,
+        title: input.title,
+        status: input.status,
+        phase: input.phase,
+        latestHandoff: input.handoff,
+      },
+    });
+    scheduleAppChatMirrorSync();
   },
 });
 factoryServiceRef = factoryService;
@@ -1903,12 +1949,25 @@ if (shouldServeHttp) {
         sse.publish("receipt");
         if (change.stream.startsWith("jobs/")) {
           const jobId = change.stream.slice("jobs/".length);
-          if (jobId && !jobId.includes("/")) sse.publish("jobs", jobId);
+          if (jobId && !jobId.includes("/")) {
+            sse.publish("jobs", jobId);
+            queue.getJob(jobId).then((job) => {
+              const objectiveId = job ? objectiveIdForJob(job) : undefined;
+              if (!objectiveId) return undefined;
+              return mirrorObjectiveProgressToAppChat(objectiveId);
+            }).catch((error) => {
+              console.warn("Receipt objective app-chat job progress mirror failed:", error);
+            });
+          }
         }
         if (change.stream.startsWith("factory/objectives/")) {
           const objectiveId = change.stream.slice("factory/objectives/".length);
-          if (objectiveId && !objectiveId.includes("/"))
+          if (objectiveId && !objectiveId.includes("/")) {
             sse.publish("factory", objectiveId);
+            mirrorObjectiveProgressToAppChat(objectiveId).catch((error) => {
+              console.warn("Receipt objective app-chat progress mirror failed:", error);
+            });
+          }
         }
       }
     } catch (err) {

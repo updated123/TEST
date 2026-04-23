@@ -86,6 +86,7 @@ type FactoryServiceRuntimeOptions = {
   readonly redriveQueuedJob?: (job: QueueJob) => Promise<void>;
   readonly auditAutoFixEnabled?: boolean;
   readonly onObjectiveHandoff?: FactoryServiceOptions["onObjectiveHandoff"];
+  readonly terminalRenderer?: FactoryServiceOptions["terminalRenderer"];
 };
 
 const isNoRetryError = (err: unknown): boolean => {
@@ -1170,6 +1171,7 @@ export const createFactoryServiceRuntime = (
     repoSlotConcurrency: opts.repoSlotConcurrency,
     redriveQueuedJob: opts.redriveQueuedJob,
     onObjectiveHandoff: opts.onObjectiveHandoff,
+    terminalRenderer: opts.terminalRenderer,
   });
 
   return {

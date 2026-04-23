@@ -286,6 +286,66 @@ const structuredAgentActionSchema = z.object({
 
 type StructuredAgentAction = z.infer<typeof structuredAgentActionSchema>;
 
+const STRUCTURED_TEXT_INPUT_TOOL_KEYS = new Map<string, string>([
+  ["codex.run", "prompt"],
+  ["memory.search", "query"],
+  ["memory.summarize", "query"],
+  ["session.search", "query"],
+  ["skill.read", "name"],
+]);
+
+const stripMarkdownJsonFence = (value: string): string => {
+  const match = value.match(/^```(?:json|jsonc)?\s*([\s\S]*?)\s*```$/i);
+  return match ? match[1].trim() : value;
+};
+
+const extractFirstObjectCandidate = (value: string): string | undefined => {
+  const start = value.indexOf("{");
+  const end = value.lastIndexOf("}");
+  if (start < 0 || end <= start) return undefined;
+  return value.slice(start, end + 1).trim();
+};
+
+const repairJsonObjectCandidate = (value: string): string => {
+  // Models often return JavaScript-ish object literals for action.input even
+  // when the schema asks for a JSON object string. Keep the repair narrow:
+  // quote simple keys, convert single-quoted string tokens, and drop trailing
+  // commas before retrying JSON.parse.
+  return value
+    .replace(/,\s*([}\]])/g, "$1")
+    .replace(/([{,]\s*)([A-Za-z_$][A-Za-z0-9_$-]*)\s*:/g, '$1"$2":')
+    .replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, (_match, inner: string) =>
+      JSON.stringify(inner.replace(/\\'/g, "'")));
+};
+
+const parseJsonObjectCandidate = (candidate: string): Record<string, unknown> | undefined => {
+  const attempts = [
+    candidate,
+    stripMarkdownJsonFence(candidate),
+    repairJsonObjectCandidate(stripMarkdownJsonFence(candidate)),
+  ];
+  const extracted = extractFirstObjectCandidate(stripMarkdownJsonFence(candidate));
+  if (extracted) {
+    attempts.push(extracted, repairJsonObjectCandidate(extracted));
+  }
+  for (const attempt of [...new Set(attempts.map((item) => item.trim()).filter(Boolean))]) {
+    try {
+      const parsed: unknown = JSON.parse(attempt);
+      if (typeof parsed === "string") {
+        const nested = parseJsonObjectCandidate(parsed);
+        if (nested) return nested;
+        continue;
+      }
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Try the next candidate.
+    }
+  }
+  return undefined;
+};
+
 const normalizeStructuredInput = (raw: unknown): Record<string, unknown> => {
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     return raw as Record<string, unknown>;
@@ -295,16 +355,26 @@ const normalizeStructuredInput = (raw: unknown): Record<string, unknown> => {
   }
   const trimmed = raw.trim();
   if (!trimmed) return {};
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
+  const parsed = parseJsonObjectCandidate(trimmed);
+  if (!parsed) {
     throw new Error("Model tool action input is not valid JSON");
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Model tool action input must decode to a JSON object");
+  return parsed;
+};
+
+const normalizeStructuredToolInput = (
+  toolName: string,
+  raw: unknown,
+): Record<string, unknown> => {
+  try {
+    return normalizeStructuredInput(raw);
+  } catch (error) {
+    const fallbackKey = STRUCTURED_TEXT_INPUT_TOOL_KEYS.get(toolName);
+    const rawText = typeof raw === "string" ? raw.trim() : "";
+    const looksLikeJson = rawText.startsWith("{") || rawText.startsWith("[");
+    if (!fallbackKey || !rawText || looksLikeJson) throw error;
+    return { [fallbackKey]: rawText };
   }
-  return parsed as Record<string, unknown>;
 };
 
 const normalizeStructuredAction = (value: StructuredAgentAction): ParsedAction => {
@@ -329,7 +399,7 @@ const normalizeStructuredAction = (value: StructuredAgentAction): ParsedAction =
     thought,
     actionType: "tool",
     name,
-    input: normalizeStructuredInput((value.action as { input: unknown }).input),
+    input: normalizeStructuredToolInput(name, (value.action as { input: unknown }).input),
     ...(preferenceNotes && preferenceNotes.length > 0 ? { preferenceNotes } : {}),
   };
 };
@@ -1004,6 +1074,15 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
 
       const started = now();
       try {
+        await emit({
+          type: "tool.called",
+          runId: input.runId,
+          iteration,
+          agentId: "orchestrator",
+          tool: parsed.name,
+          input: parsed.input,
+          summary: "started",
+        });
         const result = await capabilityRegistry.execute(parsed.name, parsed.input);
         toolCallsSucceeded += 1;
         toolsUsed.add(parsed.name);
@@ -1151,15 +1230,9 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
           retryable: true,
         };
     await emitFailure(failure, true);
-    await emit({
-      type: "run.status",
-      runId: input.runId,
-      status: "failed",
-      agentId: "orchestrator",
-      note: failure.message,
-    }, true);
+    let fallbackFinalText: string | undefined;
     if (!finalized && input.failureFinalizer) {
-      const failureText = await input.failureFinalizer({
+      fallbackFinalText = await input.failureFinalizer({
         runId: input.runId,
         runStream,
         problem,
@@ -1169,15 +1242,33 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
         now,
         failure,
       });
-      if (failureText?.trim()) {
-        await emit({
-          type: "response.finalized",
-          runId: input.runId,
-          agentId: "orchestrator",
-          content: failureText.trim(),
-        }, true);
-      }
+    }
+    const gracefulTimeoutFallback = Boolean(
+      fallbackFinalText?.trim()
+      && failure.stage === "model_json"
+      && /timed out/i.test(failure.message),
+    );
+    await emit({
+      type: "run.status",
+      runId: input.runId,
+      status: gracefulTimeoutFallback ? "completed" : "failed",
+      agentId: "orchestrator",
+      note: gracefulTimeoutFallback
+        ? "completed with live-state fallback after model timeout"
+        : failure.message,
+    }, true);
+    if (!finalized && fallbackFinalText?.trim()) {
+      await emit({
+        type: "response.finalized",
+        runId: input.runId,
+        agentId: "orchestrator",
+        content: fallbackFinalText.trim(),
+      }, true);
     }
   }
   return finalizeResult();
+};
+
+export const __agentInternals = {
+  normalizeStructuredToolInput,
 };

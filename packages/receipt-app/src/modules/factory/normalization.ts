@@ -4,6 +4,7 @@ import {
   emptyIntegration,
   initialFactoryState,
 } from "./defaults";
+import { resolveFactoryExecutionPath } from "./execution-policy";
 import type {
   FactoryCandidateRecord,
   FactoryCheckResult,
@@ -37,8 +38,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const normalizeObjectiveMode = (value: unknown): FactoryObjectiveMode =>
   value === "investigation" ? "investigation" : "delivery";
 
-const normalizeExecutionPath = (value: unknown): FactoryExecutionPath =>
-  value === "computer" ? "computer" : "local";
+const normalizeExecutionPath = (_value: unknown): FactoryExecutionPath =>
+  resolveFactoryExecutionPath();
 
 const normalizeDispatchActionList = (value: unknown): ReadonlyArray<FactoryProfileDispatchAction> => {
   if (!Array.isArray(value)) return DEFAULT_FACTORY_OBJECTIVE_PROFILE.actionPolicy.allowedDispatchActions;

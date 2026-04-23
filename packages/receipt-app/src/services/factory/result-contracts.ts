@@ -57,6 +57,24 @@ const renderSection = (
     ...lines.map((line) => bulletize ? `- ${line}` : line),
   ].join("\n");
 
+const renderOptionalSection = (
+  title: string,
+  lines: ReadonlyArray<string | undefined>,
+  bulletize: boolean,
+): string | undefined => {
+  const normalized = lines
+    .map((line) => trimmedString(line))
+    .filter((line): line is string => Boolean(line));
+  if (normalized.length === 0) return undefined;
+  return renderSection(title, normalized, bulletize);
+};
+
+const sameNormalizedText = (left: string | undefined, right: string | undefined): boolean => {
+  const normalizedLeft = trimmedString(left)?.replace(/\s+/g, " ");
+  const normalizedRight = trimmedString(right)?.replace(/\s+/g, " ");
+  return Boolean(normalizedLeft && normalizedRight && normalizedLeft === normalizedRight);
+};
+
 const artifactLines = (
   artifactRefs: ReadonlyArray<Readonly<Record<string, GraphRef>>>,
 ): ReadonlyArray<string> => {
@@ -300,6 +318,22 @@ export type FactoryInvestigationSemanticResult = {
   readonly nextAction?: string;
 };
 
+const hasUnclosedInlineQuote = (value: string): boolean => {
+  const count = (needle: string): number => [...value].filter((char) => char === needle).length;
+  return count("`") % 2 === 1 || count("\"") % 2 === 1;
+};
+
+const normalizeInvestigationFindingSummary = (
+  value: unknown,
+  conclusion: string,
+): string => {
+  const summary = trimmedString(typeof value === "string" ? value : undefined);
+  if (!summary) return conclusion;
+  const looksCutOff = hasUnclosedInlineQuote(summary)
+    || /\b(?:found|reports?|is|are|equals?|contains?)\s+[`"']?\s*$/i.test(summary);
+  return looksCutOff ? conclusion : summary;
+};
+
 const normalizeArtifactLabels = (value: unknown): ReadonlyArray<string> => asReadonlyStringArray(value);
 
 const looksLikeMarkdownTable = (value: string | undefined): boolean => {
@@ -427,7 +461,7 @@ export const normalizeExecutionScriptsRun = (
     ? value
       .filter((item): item is Record<string, unknown> => isRecord(item))
       .flatMap((item) => {
-        const command = clipText(typeof item.command === "string" ? item.command : undefined, 220);
+        const command = trimmedString(typeof item.command === "string" ? item.command : undefined);
         if (!command) return [];
         return [{
           command,
@@ -500,7 +534,7 @@ export const normalizeInvestigationReport = (
         const task_id = clipText(typeof item.task_id === "string" ? item.task_id : undefined, 140);
         const timestamp = typeof item.timestamp === "number" ? item.timestamp : undefined;
         const tool_name = clipText(typeof item.tool_name === "string" ? item.tool_name : undefined, 140);
-        const command_or_api = clipText(typeof item.command_or_api === "string" ? item.command_or_api : undefined, 280);
+        const command_or_api = trimmedString(typeof item.command_or_api === "string" ? item.command_or_api : undefined);
         if (
           !objective_id
           || !task_id
@@ -549,7 +583,7 @@ export const normalizeInvestigationSemanticResult = (
       .filter((item): item is Record<string, unknown> => isRecord(item))
       .map((item) => ({
         title: trimmedString(typeof item.title === "string" ? item.title : undefined) ?? "Finding",
-        summary: trimmedString(typeof item.summary === "string" ? item.summary : undefined) ?? "Evidence-backed finding.",
+        summary: normalizeInvestigationFindingSummary(item.summary, conclusion),
         confidence: item.confidence === "inferred" || item.confidence === "uncertain"
           ? item.confidence
           : "confirmed",
@@ -610,38 +644,35 @@ export const renderDeliveryResultText = (input: {
   readonly alignment?: FactoryTaskAlignmentRecord;
 }): string =>
   [
-    renderSection("Summary", [input.summary || "No summary recorded."], false),
-    renderSection("Handoff", [input.handoff || input.summary || "No handoff recorded."], false),
-    renderSection(
+    renderOptionalSection("Summary", [input.summary || input.handoff], false),
+    sameNormalizedText(input.handoff, input.summary)
+      ? undefined
+      : renderOptionalSection("Handoff", [input.handoff], false),
+    input.scriptsRun.length
+      ? renderSection(
       "Scripts Run",
-      input.scriptsRun.length
-        ? input.scriptsRun.map((item) =>
-          `${item.status ?? "ok"}: ${item.command}${item.summary ? ` | ${item.summary}` : ""}`)
-        : ["none recorded"],
-      true,
-    ),
-    renderSection(
+        input.scriptsRun.map((item) =>
+            `${item.status ?? "ok"}: ${item.command}${item.summary ? ` | ${item.summary}` : ""}`),
+        true,
+      )
+      : undefined,
+    renderOptionalSection(
       "Changed",
-      input.completion?.changed.length
-        ? input.completion.changed
-        : ["none recorded"],
+      input.completion?.changed ?? [],
       true,
     ),
-    renderSection(
+    renderOptionalSection(
       "Proof",
-      input.completion?.proof.length
-        ? input.completion.proof
-        : ["none recorded"],
+      input.completion?.proof ?? [],
       true,
     ),
-    renderSection(
+    renderOptionalSection(
       "Remaining",
-      input.completion?.remaining.length
-        ? input.completion.remaining
-        : ["none"],
+      input.completion?.remaining ?? [],
       true,
     ),
-    renderSection(
+    input.alignment
+      ? renderOptionalSection(
       "Alignment",
       [
         `Verdict: ${input.alignment?.verdict ?? "aligned"}`,
@@ -657,8 +688,9 @@ export const renderDeliveryResultText = (input: {
         input.alignment?.rationale ?? "No explicit alignment rationale recorded.",
       ],
       false,
-    ),
-  ].join("\n\n");
+      )
+      : undefined,
+  ].filter((section): section is string => Boolean(section)).join("\n\n");
 
 export const renderWorkerHandoffText = (input: {
   readonly summary: string;
@@ -681,60 +713,36 @@ export const renderInvestigationReportText = (
   handoff?: string,
 ): string =>
   [
-    renderSection("Conclusion", [report.conclusion || summary || "No conclusion recorded."], false),
-    renderSection("Handoff", [handoff || report.conclusion || summary || "No handoff recorded."], false),
-    renderSection(
-      "Changed",
-      completion?.changed.length
-        ? completion.changed
-        : ["none recorded"],
-      true,
-    ),
-    renderSection(
+    renderOptionalSection("Summary", [report.conclusion || summary || handoff], false),
+    sameNormalizedText(handoff, report.conclusion || summary)
+      ? undefined
+      : renderOptionalSection("Handoff", [handoff], false),
+    renderOptionalSection("Changed", completion?.changed ?? [], true),
+    report.evidence.length
+      ? renderSection(
       "Evidence",
-      report.evidence.length
-        ? report.evidence.map((item) =>
-          `${item.title}: ${item.summary}${item.detail ? ` | ${item.detail}` : ""}`)
-        : ["none recorded"],
-      true,
-    ),
-    renderSection(
-      "Proof",
-      completion?.proof.length
-        ? completion.proof
-        : ["none recorded"],
-      true,
-    ),
-    renderSection(
-      "Disagreements",
-      report.disagreements.length ? report.disagreements : ["none"],
-      true,
-    ),
-    renderSection(
+        report.evidence.map((item) =>
+          `${item.title}: ${item.summary}${item.detail ? ` | ${item.detail}` : ""}`),
+        true,
+      )
+      : undefined,
+    renderOptionalSection("Proof", completion?.proof ?? [], true),
+    renderOptionalSection("Disagreements", report.disagreements, true),
+    report.scriptsRun.length
+      ? renderSection(
       "Scripts Run",
-      report.scriptsRun.length
-        ? report.scriptsRun.map((item) =>
-          `${item.status ?? "ok"}: ${item.command}${item.summary ? ` | ${item.summary}` : ""}`)
-        : ["none recorded"],
-      true,
-    ),
-    renderSection(
+        report.scriptsRun.map((item) =>
+          `${item.status ?? "ok"}: ${item.command}${item.summary ? ` | ${item.summary}` : ""}`),
+        true,
+      )
+      : undefined,
+    artifactLines(artifactRefs).length
+      ? renderSection(
       "Artifacts",
-      artifactLines(artifactRefs).length
-        ? artifactLines(artifactRefs)
-        : ["none recorded"],
-      true,
-    ),
-    renderSection(
-      "Next Steps",
-      report.nextSteps.length ? report.nextSteps : ["none"],
-      true,
-    ),
-    renderSection(
-      "Remaining",
-      completion?.remaining.length
-        ? completion.remaining
-        : ["none"],
-      true,
-    ),
-  ].join("\n\n");
+        artifactLines(artifactRefs),
+        true,
+      )
+      : undefined,
+    renderOptionalSection("Next Steps", report.nextSteps, true),
+    renderOptionalSection("Remaining", completion?.remaining ?? [], true),
+  ].filter((section): section is string => Boolean(section)).join("\n\n");

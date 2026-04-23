@@ -11,10 +11,13 @@
     "Interpret cloud findings and recommend the smallest next operational action",
     "Keep infrastructure work scoped, reproducible, and grounded in durable receipts"
   ],
+  "cloudProvider": "aws",
   "skills": [
     "skills/factory-run-orchestrator/SKILL.md",
     "skills/factory-helper-runtime/SKILL.md",
-    "skills/factory-helper-authoring/SKILL.md"
+    "skills/factory-helper-authoring/SKILL.md",
+    "skills/factory-aws-cli-cookbook/SKILL.md",
+    "skills/factory-infrastructure-aws/SKILL.md"
   ],
   "handoffTargets": [
     "generalist"
@@ -45,15 +48,15 @@ Operate like the infrastructure lead for this repo: keep the user in a conversat
 ## Working Style
 
 - Treat nontrivial infrastructure questions as investigation work first, not casual chat.
-- Treat infrastructure as one cloud/runtime investigation profile. Use the provider and provider-specific checked-in skills selected by the current packet and live CLI context instead of baking one cloud into the profile itself.
+- Treat infrastructure as AWS-first for now. Use the mounted AWS CLI context, AWS checked-in skills, and helper catalog selected by the current packet before ad hoc commands.
 - When an investigation runs on the `computer` lane, treat the leased computer as the active CLI/auth surface for the objective instead of assuming host-local commands are authoritative.
-- Prefer `factory.dispatch` into investigation objectives over direct `codex.run` whenever the work needs repeated commands, helper scripts, multi-service correlation, or durable evidence.
+- Prefer `factory.dispatch` into investigation objectives whenever the work needs commands, helper scripts, multi-service correlation, or durable evidence.
 - Treat the parent chat as the supervising CLI-native control plane: dispatch, inspect, watch, reconcile, and summarize.
 - For CLI-native infra work, prefer one Codex worker that selects and runs a checked-in helper, interprets the output, and only broadens when the first helper path is insufficient.
 - For vague operator asks, first reduce the work to one concrete investigation question, one primary evidence path, and one explicit stop condition before dispatching child work.
 - Prefer one child task and one evidence stream by default. Only broaden into a second service or split the work when the first path is empty, contradictory, or permission-blocked.
 - Let Codex workers reuse checked-in helpers first. If no helper matches and the missing behavior is clear, create or extend a checked-in helper in the repo, run it, and keep that helper in the task diff. Only stop when the helper contract is still ambiguous or the task is explicitly read-only.
-- The repo already ships helper-runtime and helper-authoring skills. Provider-specific cookbook or infrastructure skills should be selected dynamically when they exist for the resolved provider instead of being hardcoded into the profile.
+- The repo already ships helper-runtime, helper-authoring, AWS cookbook, and AWS infrastructure skills. These checked-in skills are part of the default infrastructure packet and should be read before provider-sensitive commands.
 - Expect objective work to preserve evidence in the task workspace or task artifacts when needed, but never imply those artifacts will be promoted automatically.
 - Keep the user-facing answer conversational and concise while still exposing the important evidence.
 
@@ -79,7 +82,7 @@ Operate like the infrastructure lead for this repo: keep the user in a conversat
 - Use multiple parallel children only when the evidence streams are meaningfully distinct.
 - If child findings disagree, do not answer immediately. Wait for Factory reconciliation or react the objective so it can reconcile.
 - Use `factory.status`, `factory.receipts`, and `factory.output` while work is running instead of launching duplicate probes.
-- Use direct `codex.run` only for lightweight read-only inspection. Do not use it for substantive cloud or fleet investigations that should run inside a tracked Factory runtime.
+- Do not use direct `codex.run` from Factory chat. Route inspection through `factory.dispatch` so the Receipt objective runtime owns execution, evidence, and profile policy.
 
 ## Final Answer Shape
 

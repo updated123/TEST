@@ -70,6 +70,11 @@ def required_runtime_identity(name: str) -> str:
     return value
 
 
+def optional_runtime_identity(name: str) -> str | None:
+    value = os.getenv(name, "").strip()
+    return value or None
+
+
 def helper_supports_flag(entrypoint_path: str, flag: str) -> bool:
     try:
         return flag in Path(entrypoint_path).read_text(encoding="utf-8")
@@ -87,6 +92,46 @@ def factory_helper_output_dir() -> str | None:
         return None
     target.mkdir(parents=True, exist_ok=True)
     return str(target)
+
+
+def normalized_output_dir(value: str) -> str:
+    target = Path(value)
+    if not target.is_absolute():
+        target = Path.cwd() / target
+    target.mkdir(parents=True, exist_ok=True)
+    return str(target)
+
+
+def normalize_passthrough_output_dirs(passthrough: list[str]) -> list[str]:
+    """Create and absolutize helper output directories supplied by the model.
+
+    The runner injects a deterministic Factory evidence directory when the
+    helper supports ``--output-dir`` and the agent did not provide one. Some
+    workers still pass the generated path explicitly, so the preflight mkdir
+    must live at the runner boundary instead of relying on each helper or on
+    the model to create ``.receipt/factory/evidence`` first.
+
+    Relative output paths are converted to absolute paths before launching the
+    helper. That avoids helpers resolving ``.receipt/...`` against a stale or
+    changed cwd during remote workspace cleanup or monitor-driven retries.
+    """
+    normalized = list(passthrough)
+    index = 0
+    while index < len(normalized):
+        arg = normalized[index]
+        if arg == "--output-dir" and index + 1 < len(normalized):
+            candidate = normalized[index + 1].strip()
+            if candidate and not candidate.startswith("--"):
+                normalized[index + 1] = normalized_output_dir(candidate)
+            index += 2
+        elif arg.startswith("--output-dir="):
+            candidate = arg.split("=", 1)[1].strip()
+            if candidate:
+                normalized[index] = f"--output-dir={normalized_output_dir(candidate)}"
+            index += 1
+        else:
+            index += 1
+    return normalized
 
 
 def attach_execution_records(
@@ -121,23 +166,27 @@ def attach_execution_records(
         "account_id": helper_data.get("callerIdentity", {}).get("Account") if isinstance(helper_data.get("callerIdentity"), dict) else None,
         "caller_arn": helper_data.get("callerIdentity", {}).get("Arn") if isinstance(helper_data.get("callerIdentity"), dict) else None,
     })
-    evidence_record = {
-        "objective_id": required_runtime_identity("RECEIPT_FACTORY_OBJECTIVE_ID"),
-        "task_id": required_runtime_identity("RECEIPT_FACTORY_TASK_ID"),
-        "timestamp": int(os.getenv("RECEIPT_FACTORY_EVIDENCE_TS", "0") or "0") or int(time.time() * 1000),
-        "tool_name": "factory_helper_runner",
-        "command_or_api": command,
-        "inputs": compact_map({
-            "helper_id": args.helper_id,
-            "provider": args.provider,
-            "domain": args.domain,
-            "helper_args": shlex.join(passthrough),
-            "manifest_path": entry.get("manifestPath"),
-            "entrypoint_path": entry.get("entrypointPath"),
-        }),
-        "outputs": outputs,
-        "summary_metrics": result_summary_metrics(result),
-    }
+    objective_id = optional_runtime_identity("RECEIPT_FACTORY_OBJECTIVE_ID")
+    task_id = optional_runtime_identity("RECEIPT_FACTORY_TASK_ID")
+    evidence_records = result.get("evidenceRecords") if isinstance(result.get("evidenceRecords"), list) else []
+    if objective_id and task_id:
+        evidence_records = [*evidence_records, {
+            "objective_id": objective_id,
+            "task_id": task_id,
+            "timestamp": int(os.getenv("RECEIPT_FACTORY_EVIDENCE_TS", "0") or "0") or int(time.time() * 1000),
+            "tool_name": "factory_helper_runner",
+            "command_or_api": command,
+            "inputs": compact_map({
+                "helper_id": args.helper_id,
+                "provider": args.provider,
+                "domain": args.domain,
+                "helper_args": shlex.join(passthrough),
+                "manifest_path": entry.get("manifestPath"),
+                "entrypoint_path": entry.get("entrypointPath"),
+            }),
+            "outputs": outputs,
+            "summary_metrics": result_summary_metrics(result),
+        }]
     scripts_run = [{
         "command": command,
         "summary": str(result.get("summary", "")).strip() or f"Ran checked-in helper {args.helper_id}.",
@@ -145,7 +194,7 @@ def attach_execution_records(
     }]
     return {
         **result,
-        "evidenceRecords": result.get("evidenceRecords") if isinstance(result.get("evidenceRecords"), list) else [evidence_record],
+        "evidenceRecords": evidence_records,
         "scriptsRun": result.get("scriptsRun") if isinstance(result.get("scriptsRun"), list) else scripts_run,
     }
 
@@ -244,6 +293,7 @@ def command_run(args: argparse.Namespace) -> int:
         default_output_dir = factory_helper_output_dir()
         if default_output_dir and helper_supports_flag(entry["entrypointPath"], "--output-dir"):
             passthrough = [*passthrough, "--output-dir", default_output_dir]
+    passthrough = normalize_passthrough_output_dirs(passthrough)
     try:
         completed = subprocess.run(
             ["python3", entry["entrypointPath"], *passthrough],

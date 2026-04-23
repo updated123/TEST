@@ -22,6 +22,27 @@ type FactoryChatBoundObjectiveDispatchDecision = {
 const normalizeProblem = (value: string): string =>
   value.replace(/\s+/g, " ").trim();
 
+const USER_REQUEST_MARKER = "\nUser request:\n";
+
+export const extractFactoryChatUserRequest = (problem: string): string => {
+  const text = problem.trim();
+  const markerIndex = text.lastIndexOf(USER_REQUEST_MARKER);
+  const markerLength = USER_REQUEST_MARKER.length;
+  const bareMarker = "User request:\n";
+  const bareMarkerIndex = markerIndex < 0 && text.startsWith(bareMarker) ? 0 : -1;
+  if (markerIndex < 0 && bareMarkerIndex < 0) return text;
+  const start = markerIndex >= 0
+    ? markerIndex + markerLength
+    : bareMarker.length;
+  const userText = text.slice(start).trim();
+  if (!userText) return text;
+  const handoffContextIndex = userText.indexOf("\n\nHandoff context:");
+  if (handoffContextIndex >= 0) return userText.slice(0, handoffContextIndex).trim() || text;
+  const originalRequestIndex = userText.indexOf("\n\nOriginal request:");
+  if (originalRequestIndex >= 0) return userText.slice(0, originalRequestIndex).trim() || text;
+  return userText;
+};
+
 const STATUS_OR_META = [
   /\bstatus\b/i,
   /\bprogress\b/i,
@@ -143,6 +164,12 @@ const trimTrailingPunctuation = (value: string): string =>
 const countMatches = (text: string, patterns: ReadonlyArray<RegExp>): number =>
   patterns.reduce((total, pattern) => total + (pattern.test(text) ? 1 : 0), 0);
 
+const infrastructureScore = (text: string): number =>
+  countMatches(text, INFRA_STRONG) * 2 + countMatches(text, INFRA_MEDIUM);
+
+const operatorScore = (text: string): number =>
+  countMatches(text, OPERATOR_STRONG) * 2 + countMatches(text, OPERATOR_MEDIUM);
+
 const tokenizeKeywords = (value: string): Set<string> =>
   new Set(
     normalizeProblem(value)
@@ -163,6 +190,7 @@ const hasKeywordOverlap = (problem: string, objectiveSummary: string): boolean =
 
 const INFRA_STRONG = [
   /\baws\b/i,
+  /\binfra(?:structure)?\b/i,
   /\bec2\b/i,
   /\bs3\b/i,
   /\brds\b/i,
@@ -193,6 +221,35 @@ const INFRA_MEDIUM = [
   /\bcluster\b/i,
   /\bcost\b/i,
   /\bbilling\b/i,
+] as const;
+
+const OPERATOR_STRONG = [
+  /\bbuild (?:me )?(?:a |an |the )?(?:website|site|landing page|app|prototype|dashboard|demo)\b/i,
+  /\bcreate (?:me )?(?:a |an |the )?(?:website|site|slides?|deck|presentation|report|prototype|dashboard|demo|artifact)\b/i,
+  /\bmake (?:me )?(?:a |an |the )?(?:website|site|slides?|deck|presentation|report|prototype|dashboard|demo|artifact)\b/i,
+  /\bprepare (?:a |an |the )?(?:slides?|deck|presentation|report|brief|artifact)\b/i,
+  /\bwide research\b/i,
+  /\bbrowser operator\b/i,
+  /\buse (?:the )?browser\b/i,
+  /\bbrowse\b/i,
+  /\bend[- ]to[- ]end\b/i,
+  /\bfrom start to finish\b/i,
+] as const;
+
+const OPERATOR_MEDIUM = [
+  /\bresearch\b/i,
+  /\bdesign\b/i,
+  /\bslides?\b/i,
+  /\bdeck\b/i,
+  /\bpresentation\b/i,
+  /\breport\b/i,
+  /\bartifact\b/i,
+  /\bprototype\b/i,
+  /\bdemo\b/i,
+  /\bwebsite\b/i,
+  /\bsite\b/i,
+  /\bdesktop app\b/i,
+  /\bcoordinate\b/i,
 ] as const;
 
 const SOFTWARE_STRONG = [
@@ -231,12 +288,17 @@ const selectAutoHandoffTarget = (
   problem: string,
   handoffTargets: ReadonlyArray<string>,
 ): string | undefined => {
-  const normalized = normalizeProblem(problem);
+  // The app chat wrapper contains routing instructions with terms like AWS,
+  // cloud, and inventory. Score only the extracted user request so our own
+  // supervisor prompt cannot manufacture a specialist handoff.
+  const normalized = normalizeProblem(extractFactoryChatUserRequest(problem));
   if (!normalized) return undefined;
-  const infraScore = countMatches(normalized, INFRA_STRONG) * 2 + countMatches(normalized, INFRA_MEDIUM);
+  const handsOnScore = operatorScore(normalized);
+  const infraScore = infrastructureScore(normalized);
   const softwareScore = countMatches(normalized, SOFTWARE_STRONG) * 2;
   const qaScore = countMatches(normalized, QA_STRONG) * 2;
   const scores = [
+    { profileId: "operator", score: handsOnScore },
     { profileId: "infrastructure", score: infraScore },
     { profileId: "software", score: softwareScore },
     { profileId: "qa", score: qaScore },
@@ -258,9 +320,17 @@ export const decideFactoryChatAutoHandoff = (input: {
   if (input.hasBoundObjective) return undefined;
   const targetProfileId = selectAutoHandoffTarget(input.problem, input.handoffTargets);
   if (!targetProfileId) return undefined;
-  const goalText = trimTrailingPunctuation(normalizeProblem(input.problem));
+  const goalText = trimTrailingPunctuation(normalizeProblem(extractFactoryChatUserRequest(input.problem)));
   const goal = goalText ? titleCaseFirst(goalText) : "Take ownership of the user's request";
   switch (targetProfileId) {
+    case "operator":
+      return {
+        targetProfileId,
+        reason: "This is a broad hands-on workspace task, which the operator profile should own.",
+        goal,
+        currentState: "The Tech Lead received an artifact-oriented or browser/research/build request and should hand it to the workspace operator before turning it into tracked work.",
+        doneWhen: "The operator owns the next turn and can create, monitor, and synthesize Receipt-tracked work in the leased computer environment.",
+      };
     case "infrastructure":
       return {
         targetProfileId,
@@ -299,8 +369,9 @@ export const decideFactoryChatAutoDispatch = (input: {
   if (input.currentProfileId !== "infrastructure") return undefined;
   if (input.responseStyle !== "work") return undefined;
   if (input.hasBoundObjective) return undefined;
-  const prompt = normalizeProblem(input.problem);
+  const prompt = normalizeProblem(extractFactoryChatUserRequest(input.problem));
   if (!prompt) return undefined;
+  if (infrastructureScore(prompt) < 2) return undefined;
   return {
     prompt,
     objectiveMode: "investigation",

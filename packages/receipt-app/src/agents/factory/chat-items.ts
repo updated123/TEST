@@ -473,6 +473,12 @@ const isGenericCompletedNextAction = (value?: string): boolean => {
   return normalized === "investigation is complete." || normalized === "objective is complete.";
 };
 
+const bodyAlreadyIncludesDetail = (body: string, detail: string | undefined): boolean => {
+  const normalizedBody = body.replace(/\s+/g, " ").trim().toLowerCase();
+  const normalizedDetail = detail?.replace(/\s+/g, " ").trim().toLowerCase();
+  return Boolean(normalizedBody && normalizedDetail && normalizedBody.includes(normalizedDetail));
+};
+
 export const renderObjectiveHandoffMessage = (
   event: Extract<AgentEvent, { readonly type: "objective.handoff" }>,
 ): {
@@ -483,8 +489,12 @@ export const renderObjectiveHandoffMessage = (
   if (event.status === "blocked") {
     const lines = [
       terminalBody,
-      event.blocker && event.blocker !== event.summary ? `Blocked on: ${event.blocker}` : "",
-      event.nextAction ? `Next: ${event.nextAction}` : "",
+      event.blocker && event.blocker !== event.summary && !bodyAlreadyIncludesDetail(terminalBody, event.blocker)
+        ? `Blocked on: ${event.blocker}`
+        : "",
+      event.nextAction && !bodyAlreadyIncludesDetail(terminalBody, event.nextAction)
+        ? `Next: ${event.nextAction}`
+        : "",
     ].filter(Boolean);
     return { body: lines.join("\n\n"), meta: "Blocked handoff" };
   }
@@ -492,7 +502,10 @@ export const renderObjectiveHandoffMessage = (
     const nextAction = event.nextAction?.trim();
     const lines = [
       terminalBody,
-      nextAction && nextAction !== event.summary && !isGenericCompletedNextAction(nextAction)
+      nextAction
+        && nextAction !== event.summary
+        && !isGenericCompletedNextAction(nextAction)
+        && !bodyAlreadyIncludesDetail(terminalBody, nextAction)
         ? `Next: ${nextAction}`
         : "",
     ].filter(Boolean);
@@ -500,7 +513,9 @@ export const renderObjectiveHandoffMessage = (
   }
   const lines = [
     terminalBody,
-    event.nextAction ? `Next: ${event.nextAction}` : "",
+    event.nextAction && !bodyAlreadyIncludesDetail(terminalBody, event.nextAction)
+      ? `Next: ${event.nextAction}`
+      : "",
   ].filter(Boolean);
   return {
     body: lines.join("\n\n"),

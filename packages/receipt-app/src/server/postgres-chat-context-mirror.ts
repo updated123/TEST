@@ -144,7 +144,7 @@ const upsertProjection = async (input: {
   readonly projection: AppChatContextProjection;
   readonly threadMirror?: ThreadMirrorRow;
 }): Promise<void> => {
-  const latestRunId = input.projection.runs.at(-1)?.runId ?? null;
+  const latestRunId = input.projection.bindings.latestRunId ?? input.projection.runs.at(-1)?.runId ?? null;
   const generationStatus = normalizeGenerationStatus(input.projection);
   const threadMirror = input.threadMirror;
 
@@ -185,7 +185,7 @@ const upsertProjection = async (input: {
       ${threadMirror?.ownerOrgId ?? null},
       ${threadMirror?.title ?? null},
       ${input.projection.updatedAt},
-      ${null},
+      ${input.projection.bindings.objectiveId ?? null},
       ${latestRunId},
       ${input.projection.source.lastGlobalSeq},
       ${input.projection},

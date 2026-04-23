@@ -17,19 +17,24 @@ import {
   toReadableErrorMessage,
 } from '../domain/error-formatting'
 import {
-  appChatSessionStream,
   recordChatTurnCompleted,
   recordChatTurnFailed,
   recordChatTurnProgress,
   recordChatTurnStarted,
   resolveReceiptDataDir,
+  resolveReceiptRepoRoot,
 } from '@/lib/backend/receipt/chat-bridge'
 import {
   normalizeFinalAnswerForChat,
   recordsToMarkdownTable,
 } from '@/lib/backend/receipt/chat-formatting'
+import {
+  factoryChatSessionStream,
+  repoKeyForRoot,
+} from '../../../../../../../packages/receipt-app/src/services/factory-chat-profiles.ts'
 
 const DEFAULT_RECEIPT_SERVER_URL = 'http://localhost:8787'
+const DEFAULT_RECEIPT_FACTORY_PROFILE_ID = 'generalist'
 const DEFAULT_JOB_WAIT_TIMEOUT_MS = 30_000
 const MAX_JOB_WAIT_TIMEOUT_MS = 120_000
 const MAX_RECEIPT_CHAIN_HOPS = 8
@@ -44,6 +49,14 @@ const CODEX_CHILD_COMPLETED_PATTERN =
   /\bcodex child\s+([A-Za-z0-9_-]+)\s+completed\b/i
 
 const execFileAsync = promisify(execFile)
+
+const resolveReceiptFactoryProfileId = (): string =>
+  process.env.RECEIPT_APP_CHAT_PROFILE_ID?.trim()
+  || process.env.RECEIPT_FACTORY_CHAT_PROFILE_ID?.trim()
+  || DEFAULT_RECEIPT_FACTORY_PROFILE_ID
+
+const resolveReceiptFactoryProfileMemoryScope = (profileId: string): string =>
+  `repos/${repoKeyForRoot(resolveReceiptRepoRoot())}/profiles/${profileId}`
 
 type ReceiptChatResponse = {
   readonly response: Response
@@ -363,6 +376,18 @@ const formatReceiptProgressEvent = (
         (asString(body.nextRunId)
           ? `Continuing automatically as ${asString(body.nextRunId)}.`
           : 'Continuing automatically.')
+    case 'profile.handoff': {
+      const targetProfileId = asString(body.toProfileId)
+      const goal = compactProgressLine(asString(body.goal), 110)?.replace(/[.?!]+$/g, '')
+      const nextJobId = asString(body.nextJobId)
+      return targetProfileId
+        ? [
+            `Handed off to ${targetProfileId}`,
+            goal ? `for ${goal}` : undefined,
+            nextJobId ? `queued job ${nextJobId}` : undefined,
+          ].filter(Boolean).join('; ') + '.'
+        : 'Handed off to another Factory profile; continuing in this thread.'
+    }
     case 'response.finalized':
     case 'problem.set':
     case 'memory.slice':
@@ -597,7 +622,7 @@ const buildReceiptProblem = (input: {
   return [
     'You are handling a Receipt app chat turn.',
     'Use the real Receipt supervisor runtime.',
-    'When the request needs local inspection, shell commands, cloud inventory, AWS CLI, environment checks, or other machine-context work, prefer Codex/job execution instead of answering from prior knowledge.',
+    'When the request needs local inspection, shell commands, cloud inventory, AWS CLI, environment checks, or other machine-context work, prefer Factory dispatch through the Receipt objective runtime instead of answering from prior knowledge.',
     'For simple read-only inventory or inspection requests, run the minimum command needed and return the result; do not start Factory objectives or implementation workflows unless the user asks for code changes, retries, candidates, or Factory work.',
     'Return the final answer for the end user once the investigation is complete.',
     `Thread: ${input.threadId}`,
@@ -795,22 +820,6 @@ const waitForReceiptJob = async (input: {
   }
 }
 
-const abortReceiptJob = (input: {
-  readonly serverUrl: string
-  readonly jobId: string
-}): void => {
-  void fetch(`${input.serverUrl}/jobs/${encodeURIComponent(input.jobId)}/abort`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      reason: 'chat request aborted by client',
-      by: 'apps/start',
-    }),
-  }).catch(() => undefined)
-}
-
 const consumeReceiptSse = async (input: {
   readonly url: string
   readonly abortSignal: AbortSignal
@@ -991,7 +1000,12 @@ export class ReceiptChatService extends ServiceMap.Service<
             const assistantMessageId = generateMessageId()
             const textPartId = crypto.randomUUID()
             const serverUrl = resolveReceiptServerUrl()
-            const sessionStream = appChatSessionStream(threadId)
+            const factoryProfileId = resolveReceiptFactoryProfileId()
+            const sessionStream = factoryChatSessionStream(
+              resolveReceiptRepoRoot(),
+              factoryProfileId,
+              threadId,
+            )
             let resolveUsage!: (usage: LanguageModelUsage | undefined) => void
             const totalUsage = new Promise<LanguageModelUsage | undefined>(
               (resolve) => {
@@ -1196,7 +1210,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                       readonly id: string
                     }
                   }>({
-                    url: `${serverUrl}/agents/agent/jobs`,
+                    url: `${serverUrl}/agents/factory/jobs`,
                     init: {
                       method: 'POST',
                       headers: {
@@ -1204,18 +1218,26 @@ export class ReceiptChatService extends ServiceMap.Service<
                       },
                       body: JSON.stringify({
                         jobId: requestId,
-                        lane: 'collect',
+                        lane: 'chat',
+                        sessionKey: `factory-chat:${sessionStream}`,
+                        singletonMode: 'steer',
+                        maxAttempts: 1,
                         stream: sessionStream,
                         runId: requestId,
                         supervisorSessionId: requestId,
+                        profileId: factoryProfileId,
+                        chatId: threadId,
                         problem: buildReceiptProblem({
                           userText,
                           threadId,
                         }),
                         config: {
-                          maxIterations: 4,
-                          maxToolOutputChars: 4_000,
-                          memoryScope: `app-chat/${threadId}`,
+                          maxIterations: 8,
+                          maxToolOutputChars: 6_000,
+                          memoryScope:
+                            resolveReceiptFactoryProfileMemoryScope(
+                              factoryProfileId,
+                            ),
                           workspace: '.',
                         },
                       }),
@@ -1396,6 +1418,8 @@ export const __receiptChatInternals = {
   formatInventoryRowsMarkdown,
   listS3Buckets,
   resolveReceiptFinalResponse,
+  resolveReceiptFactoryProfileId,
+  resolveReceiptFactoryProfileMemoryScope,
   shouldUseAwsEc2InventoryFastPath,
   shouldUseAwsS3InventoryFastPath,
   waitForReceiptJob,

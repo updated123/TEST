@@ -24,7 +24,6 @@ export const renderPreviewComposerShell = (
   workspace: FactoryWorkbenchWorkspaceModel,
   context: PreviewRenderContext,
 ): string => {
-  const defaultExecutionPath = workspace.selectedObjective?.executionPath ?? "local";
   return `<div class="${composerShellClass} shrink-0 overflow-x-hidden">
   <section id="factory-preview-composer-shell" class="border-t border-border bg-background px-3 py-3">
     <form id="factory-preview-composer" action="${esc(composeAction(context.routeContext, context.expandedRailSections))}" method="post" data-composer-commands='${esc(composerCommandsJson())}'>
@@ -32,14 +31,7 @@ export const renderPreviewComposerShell = (
       <label class="sr-only" for="factory-preview-prompt">Factory prompt</label>
       <div class="${composerPanelClass} mx-auto max-w-[880px]">
         <textarea id="factory-preview-prompt" name="prompt" class="${composerTextareaClass}" rows="2" placeholder="${esc(workbenchComposerPlaceholder(workspace.selectedObjective))}"></textarea>
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-2">
-            <label class="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground" for="factory-preview-execution-path">Execution</label>
-            <select id="factory-preview-execution-path" name="executionPath" class="border border-border bg-background px-2.5 py-2 text-xs font-medium text-foreground">
-              <option value="local"${defaultExecutionPath === "local" ? " selected" : ""}>Local</option>
-              <option value="computer"${defaultExecutionPath === "computer" ? " selected" : ""}>Computer</option>
-            </select>
-          </div>
+        <div class="flex flex-wrap items-center justify-end gap-3">
           <button id="factory-preview-composer-submit" class="inline-flex items-center justify-center border border-primary/40 bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:border-border disabled:bg-secondary disabled:text-muted-foreground" type="submit">Send</button>
         </div>
       </div>

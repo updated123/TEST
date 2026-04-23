@@ -1,4 +1,5 @@
 import type {
+  FactoryExecutionPath,
   FactoryIntegrationRecord,
   FactoryNormalizedObjectivePolicy,
   FactoryObjectiveProfileSnapshot,
@@ -7,6 +8,10 @@ import type {
   FactoryWorkflowState,
   FactoryWorkflowStatus,
 } from "./types";
+import { FACTORY_EXECUTION_POLICY } from "./execution-policy";
+
+export const DEFAULT_FACTORY_EXECUTION_PATH: FactoryExecutionPath =
+  FACTORY_EXECUTION_POLICY.defaultPath;
 
 export const FACTORY_TASK_WORKFLOW_BUCKETS = {
   planned: ["pending"],
@@ -105,7 +110,7 @@ export const initialFactoryState: FactoryState = {
   workflow: createFactoryWorkflowState("", 0),
   integration: emptyIntegration(0),
   execution: {
-    executionPath: "local",
+    executionPath: DEFAULT_FACTORY_EXECUTION_PATH,
   },
   scheduler: {},
   planning: undefined,

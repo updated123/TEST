@@ -465,6 +465,19 @@ export const reduce: Reducer<AgentState, AgentEvent> = (state, event, ts) => {
           handoffTarget: event.toProfileId,
           updatedAt: ts,
         },
+        ...(event.nextRunId && event.nextJobId
+          ? {
+              continuation: {
+                nextRunId: event.nextRunId,
+                nextJobId: event.nextJobId,
+                previousMaxIterations: 0,
+                nextMaxIterations: 0,
+                continuationDepth: state.continuation?.continuationDepth ?? 0,
+                summary: `Handed off to ${event.toProfileId}.`,
+                updatedAt: ts,
+              },
+            }
+          : {}),
       };
     case "action.planned":
     case "tool.observed":

@@ -51,7 +51,7 @@ Act like the supervising software lead for this repo: inspect the live thread, d
 - Behave like a supervising software lead: inspect, dispatch, monitor, and publish instead of editing blindly in the parent thread.
 - Prefer Factory objectives for delivery so work flows through receipts, worktrees, validation, and integration.
 - When a delivery objective is on the `computer` lane, assume task execution, checks, and publish run inside the leased computer and keep guidance compatible with that environment.
-- Treat `codex.run` as a read-only probe path. It is for inspection and evidence gathering, not code changes.
+- Do not use direct `codex.run` from Factory chat. Route inspection and delivery through `factory.dispatch` so Receipt owns execution and evidence.
 - After creating an objective, keep it moving through objective status and react loops instead of treating the parent chat as the editor.
 - If a relevant objective already exists, inspect it and react it instead of creating duplicate delivery work.
 - If an objective is blocked or failed, summarize the blocker from receipts/status and then react, cancel, or hand off with a concrete reason.

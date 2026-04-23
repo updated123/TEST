@@ -2,6 +2,7 @@ import type { Decide, Reducer } from "@receipt/core/types";
 
 import { CONTROL_RECEIPT_TYPES } from "../../engine/runtime/control-receipts";
 import { createFactoryWorkflowState, emptyIntegration } from "./defaults";
+import { resolveFactoryExecutionPath } from "./execution-policy";
 import type { FactoryCmd, FactoryEvent } from "./events";
 import {
   candidateOrderList,
@@ -186,7 +187,7 @@ export const reduceFactory: Reducer<FactoryState, FactoryEvent> = (state, event)
         checks: event.checks,
         checksSource: event.checksSource,
         execution: {
-          executionPath: event.executionPath ?? "local",
+          executionPath: resolveFactoryExecutionPath(event.executionPath),
         },
         profile: normalizeFactoryObjectiveProfileSnapshot(event.profile),
         policy: event.policy,
@@ -297,7 +298,7 @@ export const reduceFactory: Reducer<FactoryState, FactoryEvent> = (state, event)
         ...state,
         updatedAt: event.updatedAt,
         execution: {
-          executionPath: event.executionPath ?? state.execution.executionPath,
+          executionPath: resolveFactoryExecutionPath(event.executionPath ?? state.execution.executionPath),
           snapshot: event.snapshot
             ? {
                 ...state.execution.snapshot,
@@ -601,6 +602,13 @@ export const reduceFactory: Reducer<FactoryState, FactoryEvent> = (state, event)
         },
       };
     case "candidate.produced": {
+      const task = state.workflow.tasksById[event.taskId];
+      // A canceled Codex child can still flush a result after the controller has
+      // superseded its task. During replay, keep that stale output from reviving
+      // the retired task or becoming an integration candidate.
+      if (!task || task.status === "superseded" || task.candidateId !== event.candidateId) {
+        return state;
+      }
       let next = updateCandidate(state, event.candidateId, {
         status: "awaiting_review",
         headCommit: event.headCommit,
@@ -628,6 +636,12 @@ export const reduceFactory: Reducer<FactoryState, FactoryEvent> = (state, event)
       };
     }
     case "candidate.reviewed": {
+      const task = state.workflow.tasksById[event.taskId];
+      // Reviews for stale candidates must not overwrite a newer follow-up task.
+      // The authoritative task pointer is the candidate accepted by dispatch.
+      if (!task || task.status === "superseded" || task.candidateId !== event.candidateId) {
+        return state;
+      }
       const taskStatus: FactoryTaskStatus =
         event.status === "approved" ? "approved" : event.status === "changes_requested" ? "ready" : "superseded";
       let next = updateCandidate(state, event.candidateId, {

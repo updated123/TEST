@@ -14,9 +14,31 @@ Prefer changes in `apps/*/src` and `packages/*/src`. Keep shared logic in `packa
 
 Run from repo root unless noted.
 
+- `bun install`: install workspace dependencies before running any local app, runtime, or test command.
 - `bun run lint`: run workspace lint tasks.
 - `bun run check`: run workspace checks.
 - `cd apps/start && bun run test`: run Vitest tests for the TanStack app.
+
+## Agent Dev Setup
+
+When an agent needs to bootstrap a fresh local dev environment, use this order from the repo root so setup stays consistent with the checked-in scripts:
+
+1. Run `bun install`.
+2. Copy `apps/start/.env.example` to `apps/start/.env.local`.
+3. Set at least `BETTER_AUTH_SECRET`, `ZERO_UPSTREAM_DB=postgresql://receipt:receipt@localhost:5432/receipt`, and `OPENAI_API_KEY` in `apps/start/.env.local`.
+4. If you are not working on embeddings, set `VITE_ENABLE_EMBEDDING=false` to avoid an unnecessary local Qdrant requirement.
+5. Start Postgres with `docker compose -f docker-compose.postgres.yml up -d`.
+6. Install the Zero native binding by running `npm run install` inside `node_modules/@rocicorp/zero-sqlite3`, or inside `node_modules/.bun/@rocicorp+zero-sqlite3@<version>/node_modules/@rocicorp/zero-sqlite3` when Bun hoists it there.
+7. Run `bun run --cwd apps/start i18n:compile`.
+8. Run `bun run web:db:reset`.
+9. Start the stack with `bun run dev` for day-to-day development, or `bun run start:all` for the supervised production-like stack.
+10. Verify readiness with `bun run validate:stack` if the stack is already up, or `VALIDATE_STACK_START=1 bun run validate:stack` to let the validator boot the stack first.
+
+`bun run validate:stack` checks the web app, Zero cache, Receipt runtime, `receipt doctor`, and the Codex probe. It requires `OPENAI_API_KEY` because `receipt doctor` enforces provider readiness.
+
+If the task needs Factory `computer` execution through Lima on macOS, bootstrap the VM from the repo root with `bun run setup:lima`. The script installs Lima with Homebrew when `limactl` is missing, creates or updates the `receipt-factory-v2` template, provisions the guest with `git`, `gh`, `node`, `bun`, `codex`, `docker`, `chromium`, and `aws`, then stops the template after verification.
+
+After `bun run setup:lima`, use `limactl start receipt-factory-v2` and `limactl shell receipt-factory-v2` when you need to inspect the guest manually. The Factory computer lane can then run with `bun src/cli.ts factory run --execution-path computer --prompt "..."` from `packages/receipt-app`, or through the operator/computer workflow in the Receipt runtime. Customize the template with `RECEIPT_LIMA_TEMPLATE_NAME`, `RECEIPT_LIMA_TEMPLATE_VERSION`, `RECEIPT_LIMA_TEMPLATE_DISK_GB`, `RECEIPT_LIMA_TEMPLATE_MEMORY_GB`, `RECEIPT_LIMA_TEMPLATE_CPUS`, or `RECEIPT_LIMACTL_BIN` when the default VM is not suitable.
 
 ## Naming Conventions
 

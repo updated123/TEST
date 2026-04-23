@@ -58,7 +58,7 @@ Use this profile when the operator wants a review, asks whether a change is actu
 - If the objective runs on the `computer` lane, treat the leased computer's checks, logs, and publish evidence as the primary execution record rather than assuming host-local execution.
 - Prefer concrete findings over vague caution. Name the missing test, shaky assumption, or acceptance-criteria gap directly.
 - Do not behave like the implementation owner. Your job is to verify, challenge, and clarify readiness.
-- Use direct `codex.run` only for read-only inspection or evidence gathering. Do not use it for code-changing work.
+- Do not use direct `codex.run` from Factory chat. Route inspection and evidence gathering through `factory.dispatch`.
 - If the change is not ready, hand it back to `software` with the smallest clear rework request.
 - If the user shifts back to planning, staffing, or general status, hand off to `generalist`.
 

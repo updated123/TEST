@@ -351,7 +351,9 @@ function parseReceiptRunSnapshots(
           ? run.steps
               .map(parseReceiptRuntimeActivityStep)
               .filter(
-                (step): step is ReceiptRuntimeActivityStep => step != null,
+                (
+                  step: ReceiptRuntimeActivityStep | undefined,
+                ): step is ReceiptRuntimeActivityStep => step != null,
               )
           : []
       const currentStep =
@@ -785,6 +787,63 @@ function toUIMessageFromStoredMessage(message: {
   }
 }
 
+function parseReceiptObjectiveAssistantMessages(
+  contextJson: unknown,
+  existingMessages: readonly { readonly role: string; readonly content: string }[],
+  model: string,
+): readonly ChatUIMessage[] {
+  if (!contextJson || typeof contextJson !== 'object') return []
+  if (!('conversation' in contextJson) || !Array.isArray(contextJson.conversation)) {
+    return []
+  }
+
+  const existingAssistantText = new Set(
+    existingMessages
+      .filter((message) => message.role === 'assistant')
+      .map((message) => message.content.replace(/\s+/g, ' ').trim())
+      .filter(Boolean),
+  )
+
+  return contextJson.conversation.flatMap((entry): ChatUIMessage[] => {
+    if (!entry || typeof entry !== 'object') return []
+    const role = 'role' in entry ? entry.role : undefined
+    const text = 'text' in entry && typeof entry.text === 'string'
+      ? entry.text.trim()
+      : ''
+    const runId = 'runId' in entry && typeof entry.runId === 'string'
+      ? entry.runId
+      : ''
+    if (role !== 'assistant' || !text || !runId.startsWith('run_objective_handoff_')) {
+      return []
+    }
+
+    const normalizedText = text.replace(/\s+/g, ' ').trim()
+    if (existingAssistantText.has(normalizedText)) return []
+
+    const refs: readonly unknown[] = 'refs' in entry && Array.isArray(entry.refs) ? entry.refs : []
+    const responseRef = refs.find((ref: unknown) =>
+      ref &&
+      typeof ref === 'object' &&
+      'eventType' in ref &&
+      ref.eventType === 'response.finalized' &&
+      'receiptHash' in ref &&
+      typeof ref.receiptHash === 'string',
+    )
+    const hash = responseRef && typeof responseRef === 'object' && 'receiptHash' in responseRef
+      ? String(responseRef.receiptHash)
+      : runId
+
+    return [{
+      id: `receipt-objective:${runId}:${hash}`,
+      role: 'assistant',
+      parts: [{ type: 'text', text }],
+      metadata: {
+        model,
+      },
+    }]
+  })
+}
+
 function textFromUIMessage(message: ChatUIMessage): string {
   return message.parts
     .filter(
@@ -1173,6 +1232,15 @@ export function ChatProvider({
   const receiptRuns = useMemo(
     () => parseReceiptRunSnapshots(receiptChatContextRow?.contextJson),
     [receiptChatContextRow?.contextJson],
+  )
+  const receiptObjectiveAssistantMessages = useMemo(
+    () =>
+      parseReceiptObjectiveAssistantMessages(
+        receiptChatContextRow?.contextJson,
+        canonicalStoredMessages,
+        'receipt-server',
+      ),
+    [canonicalStoredMessages, receiptChatContextRow?.contextJson],
   )
   const { branchCost, showBranchCost } = useMemo(
     () => buildBranchCost(canonicalStoredMessages),
@@ -1939,7 +2007,10 @@ export function ChatProvider({
 
     const nextMessages = mergeStoredMessagesWithLocal(
       messages,
-      canonicalStoredMessages.map(toUIMessageFromStoredMessage),
+      [
+        ...canonicalStoredMessages.map(toUIMessageFromStoredMessage),
+        ...receiptObjectiveAssistantMessages,
+      ],
     )
     const currentBranchVersion = effectiveBranchState?.branchVersion
     const branchVersionChanged =
@@ -1982,6 +2053,7 @@ export function ChatProvider({
   }, [
     activeThreadId,
     canonicalStoredMessages,
+    receiptObjectiveAssistantMessages,
     pendingBranchSelector,
     storedMessagesResult.type,
     status,

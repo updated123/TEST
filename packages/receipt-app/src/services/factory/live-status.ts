@@ -31,6 +31,11 @@ const labelize = (value: string | undefined): string =>
     .replaceAll("_", " ")
     .replace(/\b\w/g, (char) => char.toUpperCase());
 
+const terminalObjectiveStatuses = new Set(["completed", "failed", "canceled"]);
+
+const isTerminalObjectiveStatus = (status: string | undefined): boolean =>
+  Boolean(status && terminalObjectiveStatuses.has(status));
+
 const formatDuration = (ms: number | undefined): string | undefined => {
   if (!ms || ms < 1_000) return undefined;
   const totalSeconds = Math.floor(ms / 1_000);
@@ -138,6 +143,17 @@ const summarizeActiveJobs = (
 const phaseMeta = (
   detail: Pick<FactoryObjectiveDetail, "displayState" | "phase" | "phaseDetail" | "status">,
 ): { readonly label: string; readonly summary: string; readonly tone: FactoryLoadingTone } => {
+  if (isTerminalObjectiveStatus(detail.status)) {
+    switch (detail.status) {
+      case "completed":
+        return { label: "Completed", summary: "Objective finished successfully.", tone: "success" };
+      case "failed":
+        return { label: "Failed", summary: "Objective failed.", tone: "danger" };
+      case "canceled":
+        return { label: "Canceled", summary: "Objective was canceled.", tone: "warning" };
+    }
+  }
+
   switch (detail.phaseDetail ?? detail.phase) {
     case "draft":
       return { label: "Drafting objective", summary: "Preparing the objective before dispatch.", tone: "info" };
@@ -197,8 +213,13 @@ export const buildFactoryObjectiveLoadingState = (input: {
   readonly live?: Pick<FactoryLiveProjection, "activeTasks" | "recentJobs">;
 }): FactoryObjectiveLoadingState => {
   const meta = phaseMeta(input.detail);
-  const activeTask = input.live?.activeTasks[0]
-    ?? input.detail.tasks.find((task) => task.status === "running" || task.status === "reviewing");
+  // Once the objective itself is terminal, child jobs may be canceled as cleanup.
+  // Keep terminal objective UI tied to the durable objective status instead of
+  // showing those retired jobs as the live state.
+  const activeTask = isTerminalObjectiveStatus(input.detail.status)
+    ? undefined
+    : input.live?.activeTasks[0]
+      ?? input.detail.tasks.find((task) => task.status === "running" || task.status === "reviewing");
   const signal = activeTask ? summarizeFactoryTaskSignal(activeTask) : summarizeSignal(input.detail.latestSummary);
   const nextAction = truncateText(input.detail.nextAction, 180);
   const detail = taskDetail(activeTask);

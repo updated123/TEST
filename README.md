@@ -139,6 +139,10 @@ This repository is a Bun + Turborepo monorepo.
 
 For detailed setup instructions, see **[DEVELOPMENT.md](./DEVELOPMENT.md)**.
 
+For agent-friendly first-time bootstrap, follow the quick start in `DEVELOPMENT.md`, then verify the running stack with `bun run validate:stack` or `VALIDATE_STACK_START=1 bun run validate:stack`.
+
+If you need Factory `computer` execution through the Lima VM on macOS, run `bun run setup:lima` from the repo root and follow the Lima section in [DEVELOPMENT.md](./DEVELOPMENT.md). That path is the Computer Use Receipt workflow in this repo.
+
 ### Start the full local stack
 
 To start local Postgres, Receipt, Zero cache, and the Receipt web app together under one foreground supervisor:

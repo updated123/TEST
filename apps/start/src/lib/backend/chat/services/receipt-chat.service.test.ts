@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { __receiptChatInternals } from './receipt-chat.service'
 
+const restoreEnv = (key: string, value: string | undefined): void => {
+  if (value === undefined) {
+    delete process.env[key]
+  } else {
+    process.env[key] = value
+  }
+}
+
 describe('ReceiptChatService internals', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -86,6 +94,30 @@ describe('ReceiptChatService internals', () => {
         userText: 'show me list of ec2',
       }),
     ).toContain('do not start Factory objectives')
+  })
+
+  it('defaults /api/chat Factory runs to the generalist profile without UI profile input', () => {
+    const originalProfile = process.env.RECEIPT_APP_CHAT_PROFILE_ID
+    const originalFallbackProfile = process.env.RECEIPT_FACTORY_CHAT_PROFILE_ID
+    delete process.env.RECEIPT_APP_CHAT_PROFILE_ID
+    delete process.env.RECEIPT_FACTORY_CHAT_PROFILE_ID
+
+    try {
+      expect(__receiptChatInternals.resolveReceiptFactoryProfileId()).toBe(
+        'generalist',
+      )
+    } finally {
+      restoreEnv('RECEIPT_APP_CHAT_PROFILE_ID', originalProfile)
+      restoreEnv('RECEIPT_FACTORY_CHAT_PROFILE_ID', originalFallbackProfile)
+    }
+  })
+
+  it('derives the Factory chat memory scope from the resolved profile id', () => {
+    expect(
+      __receiptChatInternals.resolveReceiptFactoryProfileMemoryScope(
+        'operator',
+      ),
+    ).toMatch(/^repos\/[^/]+\/profiles\/operator$/)
   })
 
   it('formats Receipt runtime failures as assistant-visible responses', () => {
@@ -190,6 +222,58 @@ describe('ReceiptChatService internals', () => {
     expect(job.status).toBe('completed')
     expect(job.result?.finalResponse).toBe('Done after polling.')
     expect(fetchMock).toHaveBeenCalledTimes(13)
+  })
+
+  it('follows profile handoff continuation jobs instead of returning the handoff message', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: 'job-generalist',
+            status: 'completed',
+            result: {
+              finalResponse: 'Handing this over to infrastructure.',
+              followUpJobId: 'job-infrastructure',
+              followUpRunId: 'run-infrastructure',
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+            },
+          },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: 'job-infrastructure',
+            status: 'completed',
+            result: {
+              finalResponse: 'Infrastructure audit complete.',
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+            },
+          },
+        ),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const job = await __receiptChatInternals.waitForReceiptJob({
+      serverUrl: 'http://receipt.local',
+      initialJobId: 'job-generalist',
+      reconnectDelayMs: 0,
+    })
+
+    expect(job.id).toBe('job-infrastructure')
+    expect(job.result?.finalResponse).toBe('Infrastructure audit complete.')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it('resolves final text from a completed Codex child wrapper job', async () => {

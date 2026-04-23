@@ -313,36 +313,18 @@ export const chatMutatorDefinitions = {
         disabledToolKeys: args.disabledToolKeys,
       })
 
-      try {
-        await tx.mutate.thread.insert(
-          buildBootstrapThreadRecord({
-            threadId: args.threadId,
-            createdAt: args.createdAt,
-            userId: ctx.userID,
-            modelId: args.modelId,
-            modeId: threadModeId,
-            contextWindowMode: args.contextWindowMode,
-            organizationId: ctx.organizationId,
-            disabledToolKeys,
-          }),
-        )
-      } catch (error) {
-        const current = await tx.run(
-          zql.thread.where('threadId', args.threadId).one(),
-        )
-        if (
-          current &&
-          current.userId === ctx.userID &&
-          isThreadVisibleInContext({
-            threadOwnerOrgId: current.ownerOrgId,
-            contextOrganizationId: ctx.organizationId,
-          })
-        ) {
-          return
-        }
-
-        throw error
-      }
+      await tx.mutate.thread.insert(
+        buildBootstrapThreadRecord({
+          threadId: args.threadId,
+          createdAt: args.createdAt,
+          userId: ctx.userID,
+          modelId: args.modelId,
+          modeId: threadModeId,
+          contextWindowMode: args.contextWindowMode,
+          organizationId: ctx.organizationId,
+          disabledToolKeys,
+        }),
+      )
     }),
 
     rename: defineMutator(renameThreadArgs, async ({ tx, args, ctx }) => {

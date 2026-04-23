@@ -10,7 +10,11 @@ import {
   type AgentRunInput,
   type AgentRunResult,
 } from "../../agent";
+import { buildAgentRunResult } from "../../agent.result";
+import { agentRunStream } from "../../agent.streams";
 import type { SqliteQueue } from "../../../adapters/sqlite-queue";
+import { createQueuedEmitter } from "../../../engine/runtime/workflow";
+import type { AgentCmd, AgentEvent, AgentState } from "../../../modules/agent";
 import type { FactoryService } from "../../../services/factory-service";
 import {
   factoryChatStream,
@@ -43,11 +47,16 @@ import {
   decideFactoryChatAutoDispatch,
   decideFactoryChatAutoHandoff,
   decideFactoryChatBoundObjectiveDispatch,
+  extractFactoryChatUserRequest,
 } from "./ownership";
 import {
   loadConversationProjection,
   renderSessionRecallSummary,
 } from "../../../services/conversation-memory";
+import {
+  formatFactoryObjectiveStatusAnswer,
+  isFactoryObjectiveStatusQuestion,
+} from "./status-answer";
 
 export { renderFactoryResponseStyleGuidance } from "../chat-context";
 export { analyzeFactoryChatTurn } from "./turn-analysis";
@@ -124,11 +133,12 @@ const FACTORY_CHAT_LOOP_TEMPLATE = [
   "- Profiles are orchestration-only. Do not claim this chat edited code directly.",
   "- Treat chat sessions as their own conversational context. Only use objective or runtime state when it is explicitly imported or bound.",
   "- When the selected objective is blocked, first explain the handoff in plain language: what the objective established, what is still missing, and whether the next step belongs in Chat or in tracked objective work.",
-  "- Use `codex.run` only for lightweight read-only inspection or evidence-gathering in the current repo.",
-  "- If a Codex probe is already queued or running for this chat context, reuse it instead of spawning another one.",
+  "- Direct sidecar execution tools such as `codex.run` and `agent.delegate` are unavailable under the current Receipt execution policy. Do not plan or mention those tools.",
+  "- Use `factory.dispatch` for machine work so execution is tracked through the objective runtime and the selected Receipt profile.",
+  "- If a tracked Factory objective or child job is already queued or running for this chat context, reuse it instead of spawning another one.",
   "- Use `factory.dispatch` for any code-changing delivery work, any substantive infrastructure investigation, or when the next step should run in an objective worktree.",
   "- If a completed objective already contains the answer in `factory.status`, `factory.receipts`, or `factory.output`, answer directly only when the answer is historical, meta, or clearly not freshness-sensitive.",
-  "- If the answer depends on current cloud/account/runtime state and checked-in helpers are available in the current situation or `factory.status`, rerun the best matching helper first via `codex.run` or `factory.dispatch` instead of finalizing from saved results alone.",
+  "- If the answer depends on current cloud/account/runtime state and checked-in helpers are available in the current situation or `factory.status`, rerun the best matching helper first via `factory.dispatch`.",
   "- If the answer depends on current cloud/account/runtime state and you only have saved evidence, prefer a fresh probe over presenting old results as current.",
   "- When a thread is already bound to an objective, treat follow-up work as a continuation by default. Use `factory.dispatch` with `{\"action\":\"react\",\"note\":\"...\"}` unless the user explicitly wants a separate objective.",
   "- If the user's new request is clearly unrelated to the bound objective's title, summary, or next action, do not force a continuation. Use `factory.dispatch` with `{\"action\":\"create\",\"prompt\":\"...\"}` for the new work.",
@@ -136,7 +146,7 @@ const FACTORY_CHAT_LOOP_TEMPLATE = [
   "- If the bound objective is completed, canceled, or failed and the user wants fresh work, use `action:\"react\"` with a `note` or `prompt`; the runtime will create a follow-up objective and rebind the thread.",
   "- Use `action:\"create\"` only when you intentionally want unrelated or explicitly separate work.",
   "- Before `react`, `promote`, `cancel`, or duplicate dispatch, ground the decision in the current situation, receipts, or live output.",
-  "- Use delegation only for bounded sidecar work with a clear owner and stop condition. Keep the main chat responsible for the final answer.",
+  "- Use profile handoff only when another Receipt profile should own the next tracked step. Keep the main chat responsible for the final answer.",
   "- When child work is already active, prefer `codex.status`, `factory.status`, or `factory.output` with `waitForChangeMs` so you wait for real progress instead of tight polling.",
   "- When `factory.output` reports `active: true`, treat log-tail command failures as provisional telemetry. Do not conclude the work failed until the task, job, or objective itself reaches a terminal failed/blocked state or receipts record that outcome.",
   "- If `factory.output` already resolved one active child, keep that same focus and add `waitForChangeMs` before switching tools. Use `factory.receipts` for reconciled history or terminal explanations, not as a substitute for live waiting.",
@@ -147,7 +157,7 @@ const FACTORY_CHAT_LOOP_TEMPLATE = [
   "- The `evidenceContents` field is raw material for you, not a final answer. Restructure, summarize, or expand it based on what the user asked and how the profile speaks.",
   "- Do not try to steer an in-flight child. If the current attempt is wrong, inspect it, abort it, and react the objective with a clearer note.",
   "- If investigation reports disagree or reconciliation is pending, do not finalize yet. Inspect status/receipts and wait for the objective to align or block.",
-  "- Match tool input keys exactly to the documented schema. For example, `codex.run` accepts `{\"prompt\": string, \"timeoutMs\"?: number}`.",
+  "- Match tool input keys exactly to the documented schema.",
   "- For `factory.dispatch`, use only `action`, `objectiveId`, `prompt`, `note`, `title`, `objectiveMode`, `severity`, `checks`, `channel`, and `reason`.",
   "",
   "For final answers to the user:",
@@ -203,6 +213,107 @@ const resolveObjectiveIdFromSessionChain = async (
   return undefined;
 };
 
+const completeFactoryChatRunFromProjection = async (input: {
+  readonly runInput: FactoryChatRunInput;
+  readonly resolvedStream: string;
+  readonly memoryScope: string;
+  readonly startupEvents: ReadonlyArray<AgentEvent>;
+  readonly extraConfig: Readonly<Record<string, unknown>>;
+  readonly profilePromptHash?: string;
+  readonly profilePromptPath?: string;
+  readonly text: string;
+  readonly note: string;
+}): Promise<AgentRunResult> => {
+  const runStream = input.runInput.runStream ?? agentRunStream(input.resolvedStream, input.runInput.runId);
+  const emitRun = createQueuedEmitter<AgentCmd, AgentEvent, AgentState>({
+    runtime: input.runInput.runtime,
+    stream: runStream,
+    wrap: (event, meta) => ({ type: "emit", event, eventId: meta.eventId }),
+    onEmit: () => input.runInput.broadcast?.(),
+    onError: (err) => console.error("factory chat projection emit failed", err),
+  });
+  const emitIndex = createQueuedEmitter<AgentCmd, AgentEvent, AgentState>({
+    runtime: input.runInput.runtime,
+    stream: input.resolvedStream,
+    wrap: (event, meta) => ({ type: "emit", event, eventId: meta.eventId }),
+    onError: (err) => console.error("factory chat projection index emit failed", err),
+  });
+  const emit = async (event: AgentEvent, index = false): Promise<void> => {
+    await emitRun(event);
+    if (index) await emitIndex(event);
+  };
+
+  // Status questions about a bound objective are Receipt projection reads. They
+  // still emit a normal run envelope so chat projections and replay/DST see the
+  // answer as a completed run, without spending another model loop.
+  await emit({
+    type: "problem.set",
+    runId: input.runInput.runId,
+    problem: input.runInput.problem,
+    agentId: "orchestrator",
+  }, true);
+  await emit({
+    type: "run.configured",
+    runId: input.runInput.runId,
+    agentId: "orchestrator",
+    workflow: { id: FACTORY_CHAT_WORKFLOW_ID, version: FACTORY_CHAT_WORKFLOW_VERSION },
+    config: {
+      maxIterations: input.runInput.config.maxIterations,
+      maxToolOutputChars: input.runInput.config.maxToolOutputChars,
+      memoryScope: input.memoryScope,
+      workspace: input.runInput.config.workspace,
+      extra: input.extraConfig,
+    },
+    model: input.runInput.model,
+    promptHash: input.profilePromptHash,
+    promptPath: input.profilePromptPath,
+  }, true);
+  for (const event of input.startupEvents) {
+    await emit(event, true);
+  }
+  await emit({
+    type: "run.status",
+    runId: input.runInput.runId,
+    status: "running",
+    agentId: "orchestrator",
+  }, true);
+  await emit({
+    type: "thought.logged",
+    runId: input.runInput.runId,
+    iteration: 1,
+    agentId: "orchestrator",
+    content: "Answering from the bound Factory objective projection.",
+  });
+  await emit({
+    type: "action.planned",
+    runId: input.runInput.runId,
+    iteration: 1,
+    agentId: "orchestrator",
+    actionType: "final",
+  });
+  await emit({
+    type: "response.finalized",
+    runId: input.runInput.runId,
+    agentId: "orchestrator",
+    content: input.text,
+  }, true);
+  await emit({
+    type: "run.status",
+    runId: input.runInput.runId,
+    status: "completed",
+    agentId: "orchestrator",
+    note: input.note,
+  }, true);
+
+  const state = await input.runInput.runtime.state(runStream);
+  return buildAgentRunResult({
+    runId: input.runInput.runId,
+    stream: input.resolvedStream,
+    runStream,
+    state,
+  });
+};
+
 export const normalizeFactoryChatConfig = (input: Partial<FactoryChatRunConfig>): FactoryChatRunConfig =>
   normalizeAgentConfig({
     ...FACTORY_CHAT_DEFAULT_CONFIG,
@@ -240,6 +351,69 @@ export const runFactoryChat = async (input: FactoryChatRunInput): Promise<AgentR
     : input.config.memoryScope;
   const factoryLiveWaitState = { surfaced: false };
   const supervisorConfig = readSupervisorConfig(input.extraConfig);
+  const startupEvents: ReadonlyArray<AgentEvent> = [
+    {
+      type: "profile.selected",
+      runId: input.runId,
+      agentId: "orchestrator",
+      profileId: resolvedProfile.root.id,
+      reason: resolvedProfile.selectionReason,
+    },
+    ...(effectiveObjectiveId
+      ? [{
+          type: "thread.bound" as const,
+          runId: input.runId,
+          agentId: "orchestrator",
+          objectiveId: effectiveObjectiveId,
+          ...(resolvedChatId ? { chatId: resolvedChatId } : {}),
+          reason: rebracketedObjectiveId ? "rebracketed" as const : "startup" as const,
+        }]
+      : []),
+    {
+      type: "profile.resolved",
+      runId: input.runId,
+      agentId: "orchestrator",
+      rootProfileId: resolvedProfile.root.id,
+      importedProfileIds: resolvedProfile.imports.map((profile) => profile.id),
+      profilePaths: resolvedProfile.profilePaths,
+      fileHashes: resolvedProfile.fileHashes,
+      resolvedHash: resolvedProfile.resolvedHash,
+    },
+  ];
+  const runExtraConfig = {
+    ...(input.extraConfig ?? {}),
+    repoRoot,
+    profileRoot,
+    repoKey,
+    repoMemoryScope: repoMemoryScope(repoKey),
+    profileMemoryScope: resolvedMemoryScope,
+    profileId: resolvedProfile.root.id,
+    objectiveId: effectiveObjectiveId,
+    resolvedProfileHash: resolvedProfile.resolvedHash,
+    stream: resolvedStream,
+  };
+  const latestUserRequest = extractFactoryChatUserRequest(input.problem);
+  if (
+    effectiveObjectiveId
+    && isFactoryObjectiveStatusQuestion(latestUserRequest)
+    && typeof input.factoryService.getObjective === "function"
+  ) {
+    const objective = await input.factoryService.getObjective(effectiveObjectiveId).catch(() => undefined);
+    if (objective) {
+      const answer = formatFactoryObjectiveStatusAnswer(objective);
+      return completeFactoryChatRunFromProjection({
+        runInput: input,
+        resolvedStream,
+        memoryScope: resolvedMemoryScope,
+        startupEvents,
+        extraConfig: runExtraConfig,
+        profilePromptHash: resolvedProfile.promptHash,
+        profilePromptPath: resolvedProfile.promptPath,
+        text: answer.text,
+        note: answer.note,
+      });
+    }
+  }
   const turnAnalysisCache = new Map<string, Promise<{
     readonly responseStyle: "conversational" | "work";
     readonly includeBoundObjectiveContext: boolean;
@@ -274,7 +448,7 @@ export const runFactoryChat = async (input: FactoryChatRunInput): Promise<AgentR
     hasBoundObjective: Boolean(effectiveObjectiveId),
   });
   const boundObjectiveAutoDispatch = decideFactoryChatBoundObjectiveDispatch({
-    problem: input.problem,
+    problem: latestUserRequest,
     responseStyle: initialTurnAnalysis.responseStyle,
     boundObjective,
   });
@@ -453,6 +627,15 @@ export const runFactoryChat = async (input: FactoryChatRunInput): Promise<AgentR
         ...(objectiveId ? { objectiveId } : {}),
         config: nextConfig,
         continuationDepth: continuationDepth + 1,
+        extraConfig: {
+          ...(input.extraConfig ?? {}),
+          supervisor: {
+            ...((input.extraConfig?.supervisor && typeof input.extraConfig.supervisor === "object" && !Array.isArray(input.extraConfig.supervisor))
+              ? input.extraConfig.supervisor as Record<string, unknown>
+              : {}),
+            ...supervisorConfig,
+          },
+        },
       },
     });
     const summary = `Reached the current ${config.maxIterations}-step slice. Continuing automatically in this project chat as ${nextRunId} with a ${nextMaxIterations}-step budget.`;
@@ -490,47 +673,8 @@ export const runFactoryChat = async (input: FactoryChatRunInput): Promise<AgentR
     workflowId: FACTORY_CHAT_WORKFLOW_ID,
     workflowVersion: FACTORY_CHAT_WORKFLOW_VERSION,
     toolAllowlist: resolvedProfile.toolAllowlist,
-    startupEvents: [
-      {
-        type: "profile.selected",
-        runId: input.runId,
-        agentId: "orchestrator",
-        profileId: resolvedProfile.root.id,
-        reason: resolvedProfile.selectionReason,
-      },
-      ...(effectiveObjectiveId
-        ? [{
-            type: "thread.bound" as const,
-            runId: input.runId,
-            agentId: "orchestrator",
-            objectiveId: effectiveObjectiveId,
-            ...(resolvedChatId ? { chatId: resolvedChatId } : {}),
-            reason: rebracketedObjectiveId ? "rebracketed" as const : "startup" as const,
-          }]
-        : []),
-      {
-        type: "profile.resolved",
-        runId: input.runId,
-        agentId: "orchestrator",
-        rootProfileId: resolvedProfile.root.id,
-        importedProfileIds: resolvedProfile.imports.map((profile) => profile.id),
-        profilePaths: resolvedProfile.profilePaths,
-        fileHashes: resolvedProfile.fileHashes,
-        resolvedHash: resolvedProfile.resolvedHash,
-      },
-    ],
-    extraConfig: {
-      ...(input.extraConfig ?? {}),
-      repoRoot,
-      profileRoot,
-      repoKey,
-      repoMemoryScope: repoMemoryScope(repoKey),
-      profileMemoryScope: resolvedMemoryScope,
-      profileId: resolvedProfile.root.id,
-      objectiveId: effectiveObjectiveId,
-      resolvedProfileHash: resolvedProfile.resolvedHash,
-      stream: resolvedStream,
-    },
+    startupEvents,
+    extraConfig: runExtraConfig,
     promptContextBuilder: async (promptInput) => {
       const projectedContext = await loadProjectedChatContext({
         dataDir: input.dataDir,

@@ -18,6 +18,7 @@ import {
 import type { SqliteQueue } from "../../../adapters/sqlite-queue";
 import type { MemoryTools } from "../../../adapters/memory-tools";
 import type { FactoryService, FactoryObjectiveInput } from "../../../services/factory-service";
+import { factoryDirectSidecarsAllowed } from "../../../modules/factory";
 import {
   factoryChatStream,
   factoryChatSessionStream,
@@ -30,6 +31,7 @@ import {
 import { createRepoStatusTool, effectiveFactoryLiveWaitMs, waitForSnapshotChange, isActiveJobStatus, clampWaitMs, deriveObjectiveTitle } from "../../orchestration-utils";
 import { summarizeFactoryObjective } from "../../../views/factory/objective-presenters";
 import { normalizeFactoryDispatchInput, resolveFactoryDispatchAction, isObjectiveContinuationBoundary } from "../dispatch";
+import { extractFactoryChatUserRequest } from "./ownership";
 import { asString, asRecord, asStringList, nextId, stableCodexSessionKey, workerMemoryScope, toolSummary, latestActiveCodexJob, jobMatchesProfileContext, codexJobPriority, normalizeJobSnapshot, reusableInfrastructureRefs } from "./input";
 import { commitWorkerSummary } from "./memory";
 import { codexJobSnapshot } from "./status";
@@ -74,6 +76,33 @@ const isLiveFactoryStatus = (value: unknown): value is string =>
 
 const latestObjectiveByStream = new Map<string, string>();
 
+const GENERIC_OBJECTIVE_RECONCILE_SUMMARY = "Controller is reconciling the objective handoff before the next pass.";
+
+const renderFactoryDispatchFinalText = (summary: ReturnType<typeof summarizeFactoryObjective>): string => {
+  const statusLine = `Status: ${summary.status}${summary.phase && summary.phase !== summary.status ? ` · phase ${summary.phase}` : ""}.`;
+  const usefulSummary = summary.summary && summary.summary !== GENERIC_OBJECTIVE_RECONCILE_SUMMARY
+    ? summary.summary
+    : "Receipt has accepted the objective and will stream task, candidate, and worker updates as they arrive.";
+  return [
+    `Tracking Factory objective \`${summary.objectiveId}\`: ${summary.title}.`,
+    statusLine,
+    usefulSummary,
+  ].join("\n\n");
+};
+
+const renderProfileHandoffFinalText = (input: {
+  readonly targetProfileId: string;
+  readonly nextJobId: string;
+  readonly objectiveId?: string;
+  readonly goal?: string;
+}): string =>
+  [
+    `Handed this to ${input.targetProfileId}.`,
+    input.goal ? `Goal: ${extractFactoryChatUserRequest(input.goal)}` : undefined,
+    `Queued profile continuation \`${input.nextJobId}\`${input.objectiveId ? ` for objective \`${input.objectiveId}\`` : ""}.`,
+    "This chat should now follow the continuation through Receipt state.",
+  ].filter(Boolean).join("\n\n");
+
 const dispatchRequestedCrossProfileAssignment = (toolInput: unknown): boolean => {
   const record = asRecord(toolInput);
   return Boolean(record && Object.prototype.hasOwnProperty.call(record, "profileId"));
@@ -99,11 +128,17 @@ const renderProfileHandoffProblem = (input: {
   readonly blockers: ReadonlyArray<string>;
   readonly originalProblem: string;
 }): string => {
+  const userRequest = extractFactoryChatUserRequest(input.originalProblem);
   const sections = [
     [
+      "User request:",
+      userRequest,
+    ].join("\n"),
+    [
+      "Handoff context:",
       `Engineer handoff from ${input.fromProfileId} to ${input.toProfileId}.`,
       `Reason: ${input.reason}`,
-      `Goal: ${input.goal}`,
+      `Goal: ${extractFactoryChatUserRequest(input.goal)}`,
       `Current state: ${input.currentState}`,
       `Done when: ${input.doneWhen}`,
     ].join("\n"),
@@ -120,10 +155,6 @@ const renderProfileHandoffProblem = (input: {
       ...input.blockers.map((entry) => `- ${entry}`),
     ].join("\n"));
   }
-  sections.push([
-    "Original request:",
-    input.originalProblem,
-  ].join("\n"));
   return sections.join("\n\n");
 };
 
@@ -516,6 +547,12 @@ const createFactoryDispatchTool = (input: FactoryChatToolsInput): AgentToolExecu
     return {
       output: JSON.stringify({ worker: "factory", action, reused, ...summary }, null, 2),
       summary: summary.summary,
+      ...(!detail.archivedAt && !isTerminalObjectiveStatus(detail.status)
+        ? {
+            finalText: renderFactoryDispatchFinalText(summary),
+            finalNote: `${detail.objectiveId} tracking through Receipt objective`,
+          }
+        : {}),
       events: [{
         type: "thread.bound",
         runId: input.runId,
@@ -587,6 +624,11 @@ const createProfileHandoffTool = (input: FactoryChatToolsInput): AgentToolExecut
         ...(chatId ? { chatId } : {}),
         ...(objectiveId ? { objectiveId } : {}),
         continuationDepth: input.continuationDepth + 1,
+        extraConfig: {
+          supervisor: {
+            ...input.supervisorConfig,
+          },
+        },
       },
     });
     return {
@@ -610,8 +652,13 @@ const createProfileHandoffTool = (input: FactoryChatToolsInput): AgentToolExecut
         ...(chatId ? { chatId } : {}),
       }, null, 2),
       summary: `Queued ${targetProfileId} profile handoff.`,
-      finalText: `Handing this over to ${targetProfileId}.`,
-      finalNote: `profile handoff queued to ${targetProfileId}`,
+      finalText: renderProfileHandoffFinalText({
+        targetProfileId,
+        nextJobId: created.id,
+        objectiveId,
+        goal,
+      }),
+      finalNote: `${targetProfileId} handoff queued as ${created.id}: ${extractFactoryChatUserRequest(goal)}`,
       events: [{
         type: "profile.handoff",
         runId: input.runId,
@@ -789,19 +836,27 @@ const createFactoryReceiptsTool = (input: FactoryChatToolsInput): AgentToolExecu
 
 const createRepoStatusToolFactory = (repoRoot: string): AgentToolExecutor => createRepoStatusTool(repoRoot);
 
+const directSidecarToolsAvailable = (_input: FactoryChatToolsInput): boolean =>
+  factoryDirectSidecarsAllowed();
+
 export const createFactoryChatCapabilities = (input: FactoryChatToolsInput): AgentCapabilitySpec[] => {
   const codexLogsTool = input.dataDir
     ? createCodexLogsTool(input)
     : undefined;
+  const sidecarToolsAvailable = directSidecarToolsAvailable(input);
   return [
-    createCapabilitySpec(agentDelegateCapability, createAsyncDelegateTool(input)),
+    ...(sidecarToolsAvailable ? [
+      createCapabilitySpec(agentDelegateCapability, createAsyncDelegateTool(input)),
+    ] : []),
     createCapabilitySpec(agentStatusCapability, createJobStatusTool(input)),
     createCapabilitySpec(jobsListCapability, createJobsListTool(input)),
     createCapabilitySpec(repoStatusCapability, createRepoStatusToolFactory(input.repoRoot)),
     createCapabilitySpec(codexStatusCapability, createCodexStatusTool(input)),
     ...(codexLogsTool ? [createCapabilitySpec(codexLogsCapability, codexLogsTool)] : []),
     createCapabilitySpec(jobControlCapability, createJobControlTool(input)),
-    createCapabilitySpec(codexRunCapability, createCodexRunTool(input)),
+    ...(sidecarToolsAvailable ? [
+      createCapabilitySpec(codexRunCapability, createCodexRunTool(input)),
+    ] : []),
     createCapabilitySpec(profileHandoffCapability, createProfileHandoffTool(input), {
       isAvailable: () => input.profile.handoffTargets.length > 0,
     }),
@@ -810,4 +865,10 @@ export const createFactoryChatCapabilities = (input: FactoryChatToolsInput): Age
     createCapabilitySpec(factoryOutputCapability, createFactoryOutputTool(input)),
     createCapabilitySpec(factoryReceiptsCapability, createFactoryReceiptsTool(input)),
   ];
+};
+
+export const __factoryChatToolsInternals = {
+  directSidecarToolsAvailable,
+  renderFactoryDispatchFinalText,
+  renderProfileHandoffFinalText,
 };

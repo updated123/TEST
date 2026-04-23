@@ -104,6 +104,8 @@ export const resolveReceiptDataDir = (): string =>
   || process.env.DATA_DIR?.trim()
   || DEFAULT_RECEIPT_DATA_DIR
 
+export const resolveReceiptRepoRoot = (): string => REPO_ROOT
+
 /**
  * App chat uses a dedicated profile id so projections can distinguish UI chat
  * turns from factory-agent sessions while still reusing the same receipt schema.

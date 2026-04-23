@@ -6,7 +6,7 @@ import type {
 } from "../../../modules/factory";
 import { renderInvestigationReportText } from "../result-contracts";
 
-export const FACTORY_OBJECTIVE_HANDOFF_RENDER_VERSION = "2026-04-12-table-artifact-v3";
+export const FACTORY_OBJECTIVE_HANDOFF_RENDER_VERSION = "2026-04-23-profile-synthesis-v1";
 
 export type FactoryTerminalRenderArtifact = {
   readonly label: string;
@@ -22,6 +22,7 @@ export type FactoryTerminalRenderArtifact = {
 export type FactoryTerminalRenderInput = {
   readonly objectiveId: string;
   readonly title: string;
+  readonly prompt?: string;
   readonly objectiveMode: "delivery" | "investigation";
   readonly status: FactoryObjectiveHandoffStatus;
   readonly summary: string;
@@ -93,6 +94,12 @@ const renderPrimaryBody = (
     ?? optionalTrimmedString(input.task?.handoff);
   const renderHint = preferredPresentationRenderHint(input);
   const artifactPreview = renderArtifactPreview(input.artifacts, renderHint);
+  if (input.objectiveMode === "investigation" && input.report) {
+    return {
+      body: renderInvestigationReportText(input.summary, input.report, undefined, [], undefined).trim(),
+      source: "report",
+    };
+  }
   if (renderHint === "table" || renderHint === "list") {
     if (renderHint === "table") {
       if (inlineBody && looksLikeMarkdownTable(inlineBody)) return { body: inlineBody, source: "inline" };
@@ -101,12 +108,6 @@ const renderPrimaryBody = (
     }
     if (inlineBody) return { body: inlineBody, source: "inline" };
     if (artifactPreview) return { body: artifactPreview, source: "artifact_preview" };
-  }
-  if (input.objectiveMode === "investigation" && input.report) {
-    return {
-      body: renderInvestigationReportText(input.summary, input.report, undefined, [], input.task?.handoff).trim(),
-      source: "report",
-    };
   }
   if (inlineBody) return { body: inlineBody, source: "inline" };
   if (artifactPreview) return { body: artifactPreview, source: "artifact_preview" };

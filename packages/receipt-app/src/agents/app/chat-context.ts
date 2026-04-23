@@ -64,6 +64,12 @@ export type AppChatContextProjection = {
   readonly updatedAt: number;
   readonly conversation: ReadonlyArray<AppChatContextMessage>;
   readonly runs: ReadonlyArray<AppChatContextRun>;
+  readonly bindings: {
+    readonly chatId: string;
+    readonly profileId: "app-chat";
+    readonly objectiveId?: string;
+    readonly latestRunId?: string;
+  };
   readonly source: {
     readonly sessionStream: string;
     readonly runStreams: ReadonlyArray<string>;
@@ -98,11 +104,35 @@ const asString = (value: unknown): string | undefined =>
 const isContinuationFinalText = (value: string): boolean =>
   /\bcontinu(?:e|ing|ed)\s+automatically\b/i.test(value);
 
+const isObjectiveTrackingNoticeText = (value: string): boolean => {
+  const text = normalizeForGrouping(value).toLowerCase();
+  return text.startsWith("tracking factory objective ")
+    || (
+      text.includes("live progress")
+      && text.includes("receipt objective projection")
+      && text.includes("not another chat polling loop")
+    )
+    || (
+      text.startsWith("handed this to ")
+      && text.includes("queued profile continuation")
+      && text.includes("follow the continuation through receipt state")
+    );
+};
+
+const isNonAnswerFinalText = (value: string): boolean =>
+  isContinuationFinalText(value) || isObjectiveTrackingNoticeText(value);
+
 const isTerminalRunStatus = (status: AppChatContextRun["status"] | undefined): boolean =>
   status === "failed" || status === "completed";
 
+const isTerminalObjectiveStatus = (status: string): boolean =>
+  status === "blocked" || status === "completed" || status === "failed" || status === "canceled";
+
+const isObjectiveHandoffRunId = (runId: string | undefined): boolean =>
+  Boolean(runId?.startsWith("run_objective_handoff_"));
+
 const USER_REQUEST_MARKER = "\nUser request:\n";
-const MAX_ACTIVITY_STEPS_PER_RUN = 8;
+const MAX_ACTIVITY_STEPS_PER_RUN = 24;
 const STALLED_RUN_AGE_MS = 3 * 60 * 1000;
 
 /**
@@ -245,6 +275,12 @@ const summarizeToolObservation = (tool: string, output: string): string => {
   return `Observed ${humanizeToolName(tool)} result.`;
 };
 
+const formatByteDelta = (before: number, after: number): string => {
+  if (!Number.isFinite(before) || !Number.isFinite(after) || before <= 0) return "";
+  const reduction = Math.max(0, before - after);
+  return reduction > 0 ? ` (${reduction.toLocaleString()} chars trimmed)` : "";
+};
+
 const activityStepForReceipt = (
   receipt: AppChatContextReceiptLike,
 ): AppChatRuntimeActivityStep | undefined => {
@@ -253,6 +289,7 @@ const activityStepForReceipt = (
 
   switch (receipt.body.type) {
     case "problem.set":
+      if (isObjectiveHandoffRunId(runId)) return undefined;
       return {
         id: receipt.hash,
         kind: "status",
@@ -273,6 +310,9 @@ const activityStepForReceipt = (
         runId,
       };
     case "run.status": {
+      if (/^objective\s+(?:blocked|canceled|completed|failed)\s+handoff$/i.test(receipt.body.note?.trim() ?? "")) {
+        return undefined;
+      }
       const summary = summarizeRuntimeNote(receipt.body.note, receipt.body.status);
       return {
         id: receipt.hash,
@@ -310,6 +350,42 @@ const activityStepForReceipt = (
         label: "Thinking",
         summary: "Reasoning through the next action.",
         state: "running",
+        ts: receipt.ts,
+        runId,
+      };
+    case "context.pruned":
+      return {
+        id: receipt.hash,
+        kind: "thinking",
+        label: "Context",
+        summary: receipt.body.note
+          ? `${clampActivityText(receipt.body.note)}${formatByteDelta(receipt.body.before, receipt.body.after)}.`
+          : `Trimmed context for reasoning step ${receipt.body.iteration}${formatByteDelta(receipt.body.before, receipt.body.after)}.`,
+        state: "completed",
+        ts: receipt.ts,
+        runId,
+      };
+    case "context.compacted":
+      return {
+        id: receipt.hash,
+        kind: "thinking",
+        label: "Context",
+        summary: receipt.body.note
+          ? `${clampActivityText(receipt.body.note)}${formatByteDelta(receipt.body.before, receipt.body.after)}.`
+          : `Compacted context after ${receipt.body.reason}.`,
+        state: "completed",
+        ts: receipt.ts,
+        runId,
+      };
+    case "overflow.recovered":
+      return {
+        id: receipt.hash,
+        kind: "validation",
+        label: "Recovered",
+        summary: receipt.body.note
+          ? clampActivityText(receipt.body.note)
+          : "Recovered from model context overflow.",
+        state: "completed",
         ts: receipt.ts,
         runId,
       };
@@ -359,6 +435,93 @@ const activityStepForReceipt = (
         ts: receipt.ts,
         runId,
       };
+    case "memory.flushed":
+      return {
+        id: receipt.hash,
+        kind: "memory",
+        label: "Memory",
+        summary: `Saved ${receipt.body.chars.toLocaleString()} chars to memory.`,
+        state: "completed",
+        ts: receipt.ts,
+        runId,
+      };
+    case "profile.selected":
+      return {
+        id: receipt.hash,
+        kind: "status",
+        label: "Profile",
+        summary: `Selected ${clampActivityText(receipt.body.profileId, 80)} profile.`,
+        state: "completed",
+        ts: receipt.ts,
+        runId,
+      };
+    case "profile.resolved":
+      return {
+        id: receipt.hash,
+        kind: "status",
+        label: "Profile",
+        summary: `Loaded ${clampActivityText(receipt.body.rootProfileId, 80)} profile context.`,
+        state: "completed",
+        ts: receipt.ts,
+        runId,
+      };
+    case "profile.handoff": {
+      const goal = receipt.body.goal
+        ? clampActivityText(receipt.body.goal, 120).replace(/[.?!]+$/g, "")
+        : undefined;
+      return {
+        id: receipt.hash,
+        kind: "progress",
+        label: "Handoff",
+        summary: [
+          `Handed off to ${clampActivityText(receipt.body.toProfileId, 80)}`,
+          goal ? `for ${goal}` : undefined,
+          receipt.body.nextJobId ? `queued job ${clampActivityText(receipt.body.nextJobId, 80)}` : undefined,
+        ].filter(Boolean).join("; ") + ".",
+        state: receipt.body.nextJobId ? "running" : "completed",
+        ts: receipt.ts,
+        runId,
+        jobId: receipt.body.nextJobId,
+      };
+    }
+    case "agent.delegated":
+      return {
+        id: receipt.hash,
+        kind: "progress",
+        label: "Delegated",
+        summary: receipt.body.summary
+          ? clampActivityText(receipt.body.summary)
+          : `Delegated work to ${humanizeToolName(receipt.body.delegatedTo)}.`,
+        state: "running",
+        ts: receipt.ts,
+        runId,
+        jobId: receipt.body.subJobId,
+      };
+    case "subagent.merged":
+      return {
+        id: receipt.hash,
+        kind: "progress",
+        label: "Merged",
+        summary: receipt.body.summary
+          ? clampActivityText(receipt.body.summary)
+          : "Merged child agent progress.",
+        state: "completed",
+        ts: receipt.ts,
+        runId,
+        jobId: receipt.body.subJobId,
+      };
+    case "objective.handoff":
+      return {
+        id: receipt.hash,
+        kind: "progress",
+        label: "Objective",
+        summary: isTerminalObjectiveStatus(receipt.body.status)
+          ? "Objective report is ready."
+          : clampActivityText(receipt.body.summary || receipt.body.title),
+        state: isTerminalObjectiveStatus(receipt.body.status) ? "completed" : "running",
+        ts: receipt.ts,
+        runId,
+      };
     case "validation.report":
       return {
         id: receipt.hash,
@@ -370,11 +533,12 @@ const activityStepForReceipt = (
         runId,
       };
     case "response.finalized":
+      if (isObjectiveHandoffRunId(runId)) return undefined;
       return {
         id: receipt.hash,
         kind: "final",
         label: "Final",
-        summary: isContinuationFinalText(receipt.body.content)
+        summary: isNonAnswerFinalText(receipt.body.content)
           ? "Continuing the run automatically."
           : "Final answer is ready.",
         state: "completed",
@@ -429,6 +593,16 @@ const toSourceRef = (receipt: AppChatContextReceiptLike): FactoryChatContextSour
   receiptId: receipt.id,
   globalSeq: receipt.globalSeq,
 });
+
+const objectiveIdFromAppChatEvent = (event: AgentEvent): string | undefined => {
+  switch (event.type) {
+    case "thread.bound":
+    case "objective.handoff":
+      return event.objectiveId;
+    default:
+      return undefined;
+  }
+};
 
 const mergeSourceRefs = (
   existing: ReadonlyArray<FactoryChatContextSourceRef>,
@@ -522,7 +696,7 @@ export const projectAppChatContextFromReceipts = (input: {
   for (const receipt of ordered) {
     if (receipt.body.type !== "response.finalized") continue;
     const runId = asString((receipt.body as { readonly runId?: unknown }).runId);
-    if (!runId || isContinuationFinalText(receipt.body.content)) continue;
+    if (!runId || isNonAnswerFinalText(receipt.body.content)) continue;
     finalizedRunIds.add(runId);
   }
 
@@ -563,6 +737,7 @@ export const projectAppChatContextFromReceipts = (input: {
     const sourceRef = toSourceRef(receipt);
 
     if (receipt.body.type === "problem.set") {
+      if (isObjectiveHandoffRunId(receipt.body.runId)) continue;
       const text = displayProblemText(receipt.body.problem);
       if (!text) continue;
       const key = `${receipt.body.runId}:user:${normalizeForGrouping(text)}`;
@@ -587,11 +762,19 @@ export const projectAppChatContextFromReceipts = (input: {
       continue;
     }
 
-    if (receipt.body.type !== "response.finalized") continue;
-    const text = receipt.body.content.trim();
+    const finalizedText = receipt.body.type === "response.finalized"
+      ? receipt.body.content
+      : undefined;
+    const objectiveHandoffText = receipt.body.type === "objective.handoff"
+      ? receipt.body.renderedBody ?? receipt.body.output ?? receipt.body.summary
+      : undefined;
+    const text = (finalizedText ?? objectiveHandoffText ?? "").trim();
     if (!text) continue;
-    if (isContinuationFinalText(text)) continue;
-    const key = `${receipt.body.runId}:assistant:${normalizeForGrouping(text)}`;
+    if (isNonAnswerFinalText(text)) continue;
+    const eventRunId = asString((receipt.body as { readonly runId?: unknown }).runId);
+    if (!eventRunId) continue;
+    if (receipt.body.type === "objective.handoff" && finalizedRunIds.has(eventRunId)) continue;
+    const key = `${eventRunId}:assistant:${normalizeForGrouping(text)}`;
     const existing = messages.get(key);
     if (existing) {
       messages.set(key, {
@@ -604,7 +787,7 @@ export const projectAppChatContextFromReceipts = (input: {
       messages.set(key, {
         role: "assistant",
         text,
-        runId: receipt.body.runId,
+        runId: eventRunId,
         ts: receipt.ts,
         refs: [sourceRef],
         orderKey: receipt.globalSeq ?? receipt.ts,
@@ -624,6 +807,35 @@ export const projectAppChatContextFromReceipts = (input: {
       (acc, ref) => mergeSourceRefs(acc, ref),
       [],
     );
+  const projectedRuns = [...runs.values()]
+    .map((run): AppChatContextRun => {
+      const projectionUpdatedAt = input.updatedAt ?? Date.now();
+      const displayStatus = resolveDisplayStatus({
+        status: run.status,
+        terminal: run.terminal,
+        updatedAt: run.updatedAt,
+        projectionUpdatedAt,
+        hasFinalResponse: finalizedRunIds.has(run.runId),
+      });
+      const currentStep = run.steps.at(-1);
+      return {
+        runId: run.runId,
+        status: run.status,
+        displayStatus,
+        firstTs: run.firstTs,
+        updatedAt: run.updatedAt,
+        terminal: run.terminal,
+        currentStep,
+        steps: run.steps,
+        progress: run.progress,
+      };
+    })
+    .sort((left, right) =>
+      left.firstTs - right.firstTs || left.runId.localeCompare(right.runId));
+  const latestBindingReceipt = [...ordered].reverse().find((receipt) => receipt.body.type === "thread.bound");
+  const latestRunId = [...projectedRuns]
+    .sort((left, right) => left.updatedAt - right.updatedAt || left.runId.localeCompare(right.runId))
+    .at(-1)?.runId;
 
   return {
     version: 2,
@@ -637,31 +849,15 @@ export const projectAppChatContextFromReceipts = (input: {
       ts: message.ts,
       refs: message.refs,
     })),
-    runs: [...runs.values()]
-      .map((run): AppChatContextRun => {
-        const projectionUpdatedAt = input.updatedAt ?? Date.now();
-        const displayStatus = resolveDisplayStatus({
-          status: run.status,
-          terminal: run.terminal,
-          updatedAt: run.updatedAt,
-          projectionUpdatedAt,
-          hasFinalResponse: finalizedRunIds.has(run.runId),
-        });
-        const currentStep = run.steps.at(-1);
-        return {
-          runId: run.runId,
-          status: run.status,
-          displayStatus,
-          firstTs: run.firstTs,
-          updatedAt: run.updatedAt,
-          terminal: run.terminal,
-          currentStep,
-          steps: run.steps,
-          progress: run.progress,
-        };
-      })
-      .sort((left, right) =>
-        left.firstTs - right.firstTs || left.runId.localeCompare(right.runId)),
+    runs: projectedRuns,
+    bindings: {
+      chatId: parsed.chatId,
+      profileId: APP_CHAT_PROFILE_ID,
+      objectiveId: latestBindingReceipt
+        ? objectiveIdFromAppChatEvent(latestBindingReceipt.body)
+        : undefined,
+      latestRunId,
+    },
     source: {
       sessionStream: input.sessionStream,
       runStreams: [...new Set(

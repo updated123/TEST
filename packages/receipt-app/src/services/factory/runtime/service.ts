@@ -10,6 +10,7 @@ import { CodexControlSignalError, CodexExecutionError, type CodexExecutor, type 
 import { HubGit, HubGitError } from "../../../adapters/hub-git";
 import type { MemoryTools } from "../../../adapters/memory-tools";
 import {
+  DEFAULT_FACTORY_EXECUTION_PATH,
   DEFAULT_FACTORY_OBJECTIVE_POLICY,
   DEFAULT_FACTORY_OBJECTIVE_PROFILE,
   buildFactoryProjection,
@@ -20,6 +21,7 @@ import {
   normalizeFactoryObjectiveProfileSnapshot,
   normalizeFactoryObjectivePolicy,
   reduceFactory,
+  resolveFactoryExecutionPath,
   type FactoryBudgetState,
   type FactoryCandidateRecord,
   type FactoryInvestigationReport,
@@ -341,6 +343,7 @@ const FACTORY_CLI_PREFIX = (() => {
   const { command, args } = resolveCliInvocation(import.meta.url);
   return [command, ...args].map((item) => shellQuote(item)).join(" ");
 })();
+const WORKTREE_RECEIPT_CLI_PREFIX = "./.receipt/bin/receipt";
 const uniqueChecks = (checks?: ReadonlyArray<string>): ReadonlyArray<string> => {
   const source = (checks ?? DEFAULT_CHECKS)
     .map((item) => item.trim())
@@ -599,9 +602,9 @@ const normalizeObjectiveModeInput = (
 
 const normalizeExecutionPathInput = (
   value: unknown,
-  fallback: FactoryState["execution"]["executionPath"] = "local",
+  _fallback: FactoryState["execution"]["executionPath"] = DEFAULT_FACTORY_EXECUTION_PATH,
 ): FactoryState["execution"]["executionPath"] =>
-  value === "computer" || value === "local" ? value : fallback;
+  resolveFactoryExecutionPath(value);
 
 const normalizeObjectiveSeverityInput = (
   value: unknown,
@@ -4791,18 +4794,31 @@ export class FactoryService {
     const candidate = this.latestRenderableCandidate(input.state, input.status);
     const investigationReport = input.state.objectiveMode === "investigation"
       ? (
-          input.state.investigation.synthesized?.report
-          ?? this.finalInvestigationReports(input.state).at(-1)?.report
-          ?? this.investigationReports(input.state).at(-1)?.report
+          input.status === "completed"
+            ? this.buildFinalInvestigationReport(input.state)
+            : (
+                input.state.investigation.synthesized?.report
+                ?? this.finalInvestigationReports(input.state).at(-1)?.report
+                ?? this.investigationReports(input.state).at(-1)?.report
+              )
         )
       : undefined;
+    // Completed investigation handoffs are what the app-chat projection turns into
+    // the visible answer. Prefer the objective-level report conclusion over the
+    // last task/helper summary so low-level evidence like "captured caller
+    // identity" cannot become the headline result.
+    const displaySummary = input.status === "completed" && investigationReport
+      ? investigationReport.conclusion
+      : input.summary;
     const investigationTask = input.state.objectiveMode === "investigation"
       ? (
           this.finalInvestigationReports(input.state).at(-1)
           ?? this.investigationReports(input.state).at(-1)
         )
       : undefined;
-    const handoff = candidate?.handoff ?? investigationTask?.handoff;
+    const handoff = input.status === "completed" && investigationReport
+      ? investigationReport.conclusion
+      : candidate?.handoff ?? investigationTask?.handoff;
     const rawPresentation = candidate?.presentation
       ?? investigationTask?.presentation;
     const artifactRefs = input.state.objectiveMode === "investigation"
@@ -4830,9 +4846,10 @@ export class FactoryService {
     const renderInput: FactoryTerminalRenderInput = {
       objectiveId: input.state.objectiveId,
       title: input.state.title,
+      prompt: input.state.prompt,
       objectiveMode: input.state.objectiveMode,
       status: input.status,
-      summary: input.summary,
+      summary: displaySummary,
       blocker: input.blocker,
       nextAction: input.nextAction,
       sourceUpdatedAt: input.sourceUpdatedAt,
@@ -4861,9 +4878,10 @@ export class FactoryService {
       fallbackBody: renderFactoryObjectiveHandoff({
         objectiveId: input.state.objectiveId,
         title: input.state.title,
+        prompt: input.state.prompt,
         objectiveMode: input.state.objectiveMode,
         status: input.status,
-        summary: input.summary,
+        summary: displaySummary,
         blocker: input.blocker,
         nextAction: input.nextAction,
         sourceUpdatedAt: input.sourceUpdatedAt,
@@ -4909,6 +4927,7 @@ export class FactoryService {
     }
     return this.buildObjectiveHandoffEvent({
       ...input,
+      summary: displaySummary,
       renderedBody,
       renderSourceHash,
       renderedAt: Date.now(),
@@ -4958,13 +4977,13 @@ export class FactoryService {
   }
 
   private executionBackendForState(state: FactoryState): FactoryExecutionBackend {
-    const execution = state.execution ?? { executionPath: "local" as const };
+    const execution = state.execution ?? { executionPath: DEFAULT_FACTORY_EXECUTION_PATH };
     const local = createLocalExecutionBackend({
       runCodex: (codexInput, control) => this.codexExecutor.run(codexInput, control),
       runChecks: (commands, workspacePath) => this.runChecks(commands, workspacePath),
     });
     return resolveFactoryExecutionBackend({
-      executionPath: execution.executionPath,
+      executionPath: resolveFactoryExecutionPath(execution.executionPath),
       local,
       objectiveId: state.objectiveId,
       currentLease: execution.lease,
@@ -4995,6 +5014,12 @@ export class FactoryService {
     const state = await this.getObjectiveState(payload.objectiveId);
     const task = state.workflow.tasksById[payload.taskId];
     if (!task) throw new FactoryServiceError(404, "factory task not found");
+    // A canceled remote Codex process can still finish after a monitor
+    // follow-up supersedes its task. Only the currently dispatched candidate is
+    // allowed to emit result receipts; stale output remains in artifacts/logs.
+    if (task.candidateId !== payload.candidateId || (task.status !== "running" && task.status !== "reviewing")) {
+      return;
+    }
     const completedAt = Date.now();
     if (state.objectiveMode === "investigation") {
       await this.applyInvestigationTaskWorkerResult(state, task, payload, rawResult, completedAt);
@@ -6403,7 +6428,9 @@ export class FactoryService {
       investigation: {
         reports: this.investigationReports(state),
         synthesized: state.investigation.synthesized,
-        finalReport: state.investigation.synthesized?.report ?? this.buildFinalInvestigationReport(state),
+        finalReport: state.status === "completed"
+          ? this.buildFinalInvestigationReport(state)
+          : state.investigation.synthesized?.report ?? this.buildFinalInvestigationReport(state),
       },
       candidates: state.candidateOrder
         .map((candidateId) => state.candidates[candidateId])
@@ -6772,10 +6799,49 @@ export class FactoryService {
       return normalizeInvestigationReport(undefined, state.latestSummary ?? "No investigation findings were recorded.");
     }
     if (reports.length === 1) return reports[0]!.report;
+    const scoredReports = reports
+      .map((report, index) => ({
+        report,
+        index,
+        score:
+          (report.outcome === "approved" ? 1_000 : report.outcome === "partial" ? 500 : 0)
+          + report.report.evidence.length * 30
+          + report.report.scriptsRun.length * 12
+          + (report.report.evidenceRecords?.length ?? 0) * 20
+          - report.report.disagreements.length * 2,
+      }))
+      .sort((a, b) => b.score - a.score || b.index - a.index);
+    const primary = scoredReports[0]?.report ?? reports.at(-1)!;
+    const orderedReports = [
+      primary,
+      ...reports.filter((report) => report.taskId !== primary.taskId),
+    ];
+    const dedupeBy = <T>(items: ReadonlyArray<T>, keyFor: (item: T) => string): ReadonlyArray<T> => {
+      const seen = new Set<string>();
+      const output: T[] = [];
+      for (const item of items) {
+        const key = keyFor(item);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        output.push(item);
+      }
+      return output;
+    };
+    const evidenceRecords = dedupeBy(
+      orderedReports.flatMap((report) => report.report.evidenceRecords ?? []),
+      (item) => `${item.tool_name}\n${item.command_or_api}\n${JSON.stringify(item.outputs)}`,
+    ).slice(0, 16);
     return {
-      conclusion: reports.map((report) => `${report.taskId}: ${report.report.conclusion}`).join(" "),
-      evidence: reports.flatMap((report) => report.report.evidence).slice(0, 16),
-      scriptsRun: reports.flatMap((report) => report.report.scriptsRun).slice(0, 16),
+      conclusion: primary.report.conclusion,
+      evidence: dedupeBy(
+        orderedReports.flatMap((report) => report.report.evidence),
+        (item) => `${item.title}\n${item.summary}\n${item.detail ?? ""}`,
+      ).slice(0, 16),
+      ...(evidenceRecords.length > 0 ? { evidenceRecords } : {}),
+      scriptsRun: dedupeBy(
+        orderedReports.flatMap((report) => report.report.scriptsRun),
+        (item) => item.command,
+      ).slice(0, 16),
       disagreements: [...new Set(reports.flatMap((report) => report.report.disagreements))],
       nextSteps: [...new Set(reports.flatMap((report) => report.report.nextSteps))],
     };
@@ -6809,6 +6875,20 @@ export class FactoryService {
 
   private taskPromptPath(workspacePath: string, targetPath: string): string {
     return buildInvestigationTaskPromptPath(workspacePath, targetPath);
+  }
+
+  private workerPromptText(workspacePath: string, text: string): string {
+    let output = text;
+    const hostRoots = [this.git.repoRoot, workspacePath]
+      .map((item) => item.trim())
+      .filter((item, index, values) => item.length > 0 && values.indexOf(item) === index)
+      .sort((a, b) => b.length - a.length);
+    for (const hostRoot of hostRoots) {
+      output = output.split(hostRoot).join(".");
+      const normalized = hostRoot.replace(/\\/g, "/");
+      if (normalized !== hostRoot) output = output.split(normalized).join(".");
+    }
+    return output;
   }
 
   private async writeTaskPacket(
@@ -6845,6 +6925,7 @@ export class FactoryService {
     });
     const files = buildTaskFilePaths(workspacePath, task.taskId, taskPhase);
     await fs.mkdir(path.dirname(files.manifestPath), { recursive: true });
+    await fs.mkdir(path.join(path.dirname(files.manifestPath), "evidence"), { recursive: true });
     await fs.rm(files.resultPath, { force: true });
     const repoSkillPaths = await this.collectWorkerRepoSkillPaths(workerProfile);
     const memoryScopes = buildTaskMemoryScopes(state, task, candidateId, taskPrompt);
@@ -6922,7 +7003,10 @@ export class FactoryService {
       },
     };
     const contextSummary = renderTaskContextSummary(contextPackWithArtifacts, {
-      mountedReadableArtifacts,
+      mountedReadableArtifacts: mountedReadableArtifacts.map((artifact) => ({
+        ...artifact,
+        path: this.taskPromptPath(workspacePath, artifact.path),
+      })),
     });
     const contextRefs = dedupeGraphRefs([
       ...task.contextRefs,
@@ -6974,7 +7058,7 @@ export class FactoryService {
       },
       receiptCli: {
         surfacePath: files.receiptCliPath,
-        factoryCliPrefix: FACTORY_CLI_PREFIX,
+        factoryCliPrefix: WORKTREE_RECEIPT_CLI_PREFIX,
       },
       context: {
         summaryPath: files.contextSummaryPath,
@@ -7009,9 +7093,9 @@ export class FactoryService {
       objectiveId: state.objectiveId,
       taskId: task.taskId,
       candidateId,
-      memoryScriptPath: files.memoryScriptPath,
-      receiptCliPath: files.receiptCliPath,
-      factoryCliPrefix: FACTORY_CLI_PREFIX,
+      memoryScriptPath: this.taskPromptPath(workspacePath, files.memoryScriptPath),
+      receiptCliPath: this.taskPromptPath(workspacePath, files.receiptCliPath),
+      factoryCliPrefix: WORKTREE_RECEIPT_CLI_PREFIX,
     }), "utf-8");
     await fs.writeFile(files.memoryScriptPath, buildFactoryMemoryScriptSource(files.memoryConfigPath), "utf-8");
     if (process.platform !== "win32") await fs.chmod(files.memoryScriptPath, 0o755);
@@ -7371,13 +7455,17 @@ export class FactoryService {
     const contextPackPathForPrompt = this.taskPromptPath(payload.workspacePath, payload.contextPackPath);
     const memoryScriptPathForPrompt = this.taskPromptPath(payload.workspacePath, payload.memoryScriptPath);
     const receiptCliPathForPrompt = this.taskPromptPath(payload.workspacePath, payload.receiptCliPath);
-    const resultPathForPrompt = payload.resultPath;
+    const resultPathForPrompt = this.taskPromptPath(payload.workspacePath, payload.resultPath);
     const liveGuidanceSection = renderLiveOperatorGuidanceSection(guidanceHistory);
+    const promptState = {
+      ...state,
+      prompt: this.workerPromptText(payload.workspacePath, state.prompt),
+    };
     return renderFactoryTaskPrompt({
-      state,
+      state: promptState,
       task,
       payload,
-      taskPrompt,
+      taskPrompt: this.workerPromptText(payload.workspacePath, taskPrompt),
       planningReceipt,
       objectiveContract,
       cloudExecutionContext,
@@ -7394,7 +7482,7 @@ export class FactoryService {
       receiptCliPathForPrompt,
       resultPathForPrompt,
       liveGuidanceSection,
-      factoryCliPrefix: FACTORY_CLI_PREFIX,
+      factoryCliPrefix: WORKTREE_RECEIPT_CLI_PREFIX,
     });
   }
 
@@ -7539,7 +7627,7 @@ export class FactoryService {
   private async checkpointInvestigationEvidenceState(
     payload: Pick<
       FactoryTaskJobPayload,
-      "objectiveId" | "taskId" | "candidateId" | "workspacePath" | "evidencePath" | "resultPath"
+      "objectiveId" | "taskId" | "candidateId" | "workspacePath" | "evidencePath" | "resultPath" | "stdoutPath"
     >,
     goal: string,
     opts?: {
@@ -7549,7 +7637,7 @@ export class FactoryService {
     },
   ): Promise<FactoryExecutionEvidenceState> {
     let executionState = await this.loadFactoryExecutionEvidenceState(payload, goal);
-    const telemetry = await this.readTaskTelemetryEvidence(payload.evidencePath);
+    const telemetry = await this.readTaskTelemetryEvidence(payload.evidencePath, payload.stdoutPath);
     const helperEvidence = await extractInvestigationHelperEvidence({
       workspacePath: payload.workspacePath,
       telemetry,
@@ -7790,7 +7878,7 @@ export class FactoryService {
   }
 
   private async buildInvestigationEvidenceRetryGuidance(
-    payload: Pick<FactoryTaskJobPayload, "workspacePath" | "evidencePath" | "taskPhase">,
+    payload: Pick<FactoryTaskJobPayload, "workspacePath" | "evidencePath" | "stdoutPath" | "taskPhase">,
     error: unknown,
     guidanceHistory: ReadonlyArray<FactoryLiveGuidance>,
   ): Promise<FactoryLiveGuidance | undefined> {
@@ -7799,7 +7887,7 @@ export class FactoryService {
     }
     const message = error instanceof Error ? error.message : String(error);
     if (!/\b(stalled|timed out)\b/i.test(message)) return undefined;
-    const telemetry = await this.readTaskTelemetryEvidence(payload.evidencePath);
+    const telemetry = await this.readTaskTelemetryEvidence(payload.evidencePath, payload.stdoutPath);
     const helperEvidence = await extractInvestigationHelperEvidence({
       workspacePath: payload.workspacePath,
       telemetry,
@@ -7859,7 +7947,7 @@ export class FactoryService {
     rawResult: Record<string, unknown>,
     completedAt: number,
   ): Promise<void> {
-    const telemetry = await this.readTaskTelemetryEvidence(payload.evidencePath);
+    const telemetry = await this.readTaskTelemetryEvidence(payload.evidencePath, payload.stdoutPath);
     const helperEvidence = await extractInvestigationHelperEvidence({
       workspacePath: payload.workspacePath,
       telemetry,
@@ -8136,12 +8224,12 @@ export class FactoryService {
   private async buildFallbackInvestigationTaskResult(
     payload: Pick<
       FactoryTaskJobPayload,
-      "objectiveId" | "taskId" | "workspacePath" | "resultPath" | "lastMessagePath" | "evidencePath"
+      "objectiveId" | "taskId" | "workspacePath" | "resultPath" | "lastMessagePath" | "evidencePath" | "stdoutPath"
     >,
     execution: CodexRunResult,
     error: unknown,
   ): Promise<Record<string, unknown>> {
-    const telemetry = await this.readTaskTelemetryEvidence(payload.evidencePath);
+    const telemetry = await this.readTaskTelemetryEvidence(payload.evidencePath, payload.stdoutPath);
     const helperEvidence = await extractInvestigationHelperEvidence({
       workspacePath: payload.workspacePath,
       telemetry,
@@ -8186,13 +8274,23 @@ export class FactoryService {
 
   private async readTaskTelemetryEvidence(
     evidencePath: string,
+    stdoutPath?: string,
   ): Promise<Record<string, unknown> | undefined> {
+    const stdout = stdoutPath
+      ? optionalTrimmedString(await fs.readFile(stdoutPath, "utf-8").catch(() => ""))
+      : undefined;
     try {
       const raw = await fs.readFile(evidencePath, "utf-8");
       const parsed = JSON.parse(raw);
-      return isRecord(parsed) ? parsed : undefined;
+      if (!isRecord(parsed)) return stdout ? { stdout } : undefined;
+      if (!stdout) return parsed;
+      const existingStdout = optionalTrimmedString(parsed.stdout);
+      return {
+        ...parsed,
+        stdout: existingStdout ? `${existingStdout}\n${stdout}` : stdout,
+      };
     } catch {
-      return undefined;
+      return stdout ? { stdout } : undefined;
     }
   }
 
