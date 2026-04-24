@@ -536,6 +536,17 @@ export type StoredObjectiveProjection = StoredObjectiveProjectionSummary & {
   readonly projection: FactoryProjection;
 };
 
+const projectedObjectiveSlotState = (
+  storedSlotState: string | null,
+  state: Pick<FactoryState, "scheduler">,
+): FactoryState["scheduler"]["slotState"] | undefined => {
+  // Older projections can preserve the pre-release slot state while the folded
+  // objective state already has a release timestamp. Treat the release
+  // timestamp as canonical so rebalancing stays idempotent across restarts.
+  if (state.scheduler?.releasedAt) return "released";
+  return (storedSlotState ?? undefined) as FactoryState["scheduler"]["slotState"] | undefined;
+};
+
 const toStoredObjectiveProjection = (row: {
   readonly objectiveId: string;
   readonly stream: string;
@@ -570,7 +581,7 @@ const toStoredObjectiveProjection = (row: {
     latestSummary: row.latestSummary ?? undefined,
     blockedReason: row.blockedReason ?? undefined,
     integrationStatus: row.integrationStatus as FactoryState["integration"]["status"],
-    slotState: (row.slotState ?? undefined) as FactoryState["scheduler"]["slotState"] | undefined,
+    slotState: projectedObjectiveSlotState(row.slotState, state),
     activeTaskCount: Number(row.activeTaskCount),
     readyTaskCount: Number(row.readyTaskCount),
     taskCount: Number(row.taskCount),
@@ -593,21 +604,25 @@ export const readObjectiveProjectionSummaries = (
     updatedAt: schema.objectiveProjection.updatedAt,
     integrationStatus: schema.objectiveProjection.integrationStatus,
     slotState: schema.objectiveProjection.slotState,
+    stateJson: schema.objectiveProjection.stateJson,
   })
     .from(schema.objectiveProjection)
     .orderBy(schema.objectiveProjection.createdAt, schema.objectiveProjection.objectiveId)
     .all());
-  return rows.map((row) => ({
-    objectiveId: row.objectiveId,
-    stream: row.stream,
-    objectiveMode: row.objectiveMode as FactoryState["objectiveMode"],
-    status: row.status as FactoryState["status"],
-    archivedAt: row.archivedAt ?? undefined,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-    integrationStatus: row.integrationStatus as FactoryState["integration"]["status"],
-    slotState: (row.slotState ?? undefined) as FactoryState["scheduler"]["slotState"] | undefined,
-  }));
+  return rows.map((row) => {
+    const state = jsonParse<Pick<FactoryState, "scheduler">>(row.stateJson, {} as Pick<FactoryState, "scheduler">);
+    return {
+      objectiveId: row.objectiveId,
+      stream: row.stream,
+      objectiveMode: row.objectiveMode as FactoryState["objectiveMode"],
+      status: row.status as FactoryState["status"],
+      archivedAt: row.archivedAt ?? undefined,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      integrationStatus: row.integrationStatus as FactoryState["integration"]["status"],
+      slotState: projectedObjectiveSlotState(row.slotState, state),
+    };
+  });
 };
 
 export const readObjectiveProjection = (

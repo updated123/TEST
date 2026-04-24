@@ -123,6 +123,36 @@ describe('ReceiptChatService internals', () => {
   it('formats Factory handoff progress as user-safe status text', () => {
     expect(
       __receiptChatInternals.formatReceiptProgressEvent({
+        type: 'tool.called',
+        runId: 'run-1',
+        iteration: 1,
+        tool: 'profile.handoff',
+        input: {
+          profileId: 'infrastructure',
+        },
+        summary: 'Queued infrastructure profile handoff.',
+      }),
+    ).toBe('Handing off to infrastructure.')
+
+    expect(
+      __receiptChatInternals.formatReceiptProgressEvent({
+        type: 'response.finalized',
+        runId: 'run-1',
+        content: 'Continuing automatically as run_next.',
+      }),
+    ).toBeUndefined()
+
+    expect(
+      __receiptChatInternals.formatReceiptProgressEvent({
+        type: 'run.status',
+        runId: 'run-1',
+        status: 'completed',
+        note: 'chat turn completed from /api/chat',
+      }),
+    ).toBeUndefined()
+
+    expect(
+      __receiptChatInternals.formatReceiptProgressEvent({
         type: 'thread.bound',
         runId: 'run-1',
         objectiveId: 'objective_ui',
@@ -140,6 +170,80 @@ describe('ReceiptChatService internals', () => {
         summary: 'Final report is ready.',
       }),
     ).toBe('Factory objective completed: Final report is ready.')
+  })
+
+  it('summarizes Factory objective live progress for chat handoff status', () => {
+    expect(
+      __receiptChatInternals.summarizeReceiptFactoryObjectiveProgress({
+        objectiveId: 'objective-ui',
+        status: 'running',
+        phase: 'agent_running',
+        eventType: 'computer.codex.running',
+        summary: 'Codex is running inside the computer.',
+        active: true,
+      }),
+    ).toBe('Codex is running inside the computer.')
+
+    expect(
+      __receiptChatInternals.summarizeReceiptFactoryObjectiveProgress({
+        objectiveId: 'objective-ui',
+        status: 'stalled',
+        summary: 'Running command: aws ec2 describe-vpcs',
+        active: false,
+      }),
+    ).toBe('Factory objective appears stalled: Running command: aws ec2 describe-vpcs')
+
+    expect(
+      __receiptChatInternals.summarizeReceiptFactoryObjectiveProgress({
+        objectiveId: 'objective-ui',
+        status: 'completed',
+        summary: 'Network topology diagram is ready.',
+        active: false,
+      }),
+    ).toBe('Factory objective completed: Network topology diagram is ready.')
+
+    expect(
+      __receiptChatInternals.formatReceiptObjectiveHeartbeat({
+        summary: 'Codex is running inside the computer.',
+        elapsedMs: 65_000,
+      }),
+    ).toBe('Still working (1m 05s): Codex is running inside the computer.')
+  })
+
+  it('formats Factory lifecycle receipts instead of leaking raw event names', () => {
+    expect(
+      __receiptChatInternals.formatReceiptProgressEvent({
+        type: 'objective.execution.updated',
+        objectiveId: 'objective-ui',
+      }),
+    ).toBe('Factory execution environment updated.')
+
+    expect(
+      __receiptChatInternals.formatReceiptProgressEvent({
+        type: 'task.ready',
+        objectiveId: 'objective-ui',
+        taskId: 'task_01',
+      }),
+    ).toBe('Factory task task_01 is ready.')
+
+    expect(
+      __receiptChatInternals.formatReceiptProgressEvent({
+        type: 'candidate.created',
+        objectiveId: 'objective-ui',
+        candidate: {
+          taskId: 'task_01',
+          candidateId: 'task_01_candidate_01',
+        },
+      }),
+    ).toBe('Factory started a candidate for task_01.')
+
+    expect(
+      __receiptChatInternals.formatReceiptProgressEvent({
+        type: 'task.dispatched',
+        objectiveId: 'objective-ui',
+        taskId: 'task_01',
+      }),
+    ).toBe('Factory dispatched task_01.')
   })
 
   it('formats Receipt runtime failures as assistant-visible responses', () => {

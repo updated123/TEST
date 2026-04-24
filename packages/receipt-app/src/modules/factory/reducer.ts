@@ -261,7 +261,11 @@ export const reduceFactory: Reducer<FactoryState, FactoryEvent> = (state, event)
         wait: state.wait?.kind === "slot" ? undefined : state.wait,
         updatedAt: event.releasedAt,
         scheduler: {
-          slotState: state.scheduler.slotState,
+          // A release receipt is the durable marker that this objective no
+          // longer consumes a repository execution slot. Persisting the slot
+          // state prevents later rebalance passes from treating an already
+          // released blocked/terminal objective as still active.
+          slotState: "released",
           queuedAt: state.scheduler.queuedAt,
           admittedAt: state.scheduler.admittedAt,
           releasedAt: event.releasedAt,

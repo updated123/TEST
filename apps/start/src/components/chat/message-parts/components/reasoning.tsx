@@ -18,7 +18,9 @@ import { useRightSidebar } from '@/components/layout/right-sidebar-context'
 import { m } from '@/paraglide/messages.js'
 import {
   streamdownStaticComponents,
+  streamdownStaticComponentsWithNativeCode,
   streamdownStreamingComponents,
+  streamdownStreamingComponentsWithNativeCode,
 } from '../renderers/streamdown-components'
 import { chatStreamdownRemarkPlugins } from '../renderers/streamdown-remark-plugins'
 import {
@@ -26,6 +28,10 @@ import {
   normalizeLooseMermaidBlocks,
   useStreamdownPlugins,
 } from '../renderers/use-streamdown-plugins'
+import {
+  chatMermaidControls,
+  chatMermaidOptions,
+} from '../renderers/streamdown-mermaid'
 import { ReasoningMotionIcon } from './reasoning-motion-icon'
 
 type ReasoningTriggerProps = {
@@ -58,8 +64,9 @@ function ReasoningPanel({
   const [text, setText] = useState(textRef.current)
   const [isStreaming, setIsStreaming] = useState(isStreamingRef.current)
   const normalizedText = normalizeLooseMermaidBlocks(text)
+  const hasMermaid = containsMermaidFence(normalizedText)
   const streamdownPlugins = useStreamdownPlugins({
-    eager: containsMermaidFence(normalizedText),
+    eager: hasMermaid,
   })
 
   useEffect(() => {
@@ -99,13 +106,18 @@ function ReasoningPanel({
       >
         <Streamdown
           plugins={streamdownPlugins}
-          controls={false}
+          controls={hasMermaid ? chatMermaidControls : false}
+          mermaid={hasMermaid ? chatMermaidOptions : undefined}
           mode={isStreaming ? 'streaming' : 'static'}
           remarkPlugins={chatStreamdownRemarkPlugins}
           components={
-            isStreaming
-              ? streamdownStreamingComponents
-              : streamdownStaticComponents
+            hasMermaid
+              ? isStreaming
+                ? streamdownStreamingComponentsWithNativeCode
+                : streamdownStaticComponentsWithNativeCode
+              : isStreaming
+                ? streamdownStreamingComponents
+                : streamdownStaticComponents
           }
           className="min-w-0 max-w-full break-words text-[14px] ltr:pr-3 rtl:pl-3 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
         >

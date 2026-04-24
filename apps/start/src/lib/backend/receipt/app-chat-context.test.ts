@@ -697,9 +697,25 @@ describe('app chat context projection', () => {
       receipts: [
         {
           stream: sessionStream,
+          ts: 8,
+          hash: 'hash-tool-start',
+          globalSeq: 1,
+          body: {
+            type: 'tool.called',
+            runId: 'run-1',
+            iteration: 1,
+            tool: 'profile.handoff',
+            input: {
+              profileId: 'software',
+            },
+            summary: 'Queued software profile handoff.',
+          },
+        },
+        {
+          stream: sessionStream,
           ts: 10,
           hash: 'hash-handoff',
-          globalSeq: 1,
+          globalSeq: 2,
           body: {
             type: 'profile.handoff',
             runId: 'run-1',
@@ -713,9 +729,36 @@ describe('app chat context projection', () => {
             nextJobId: 'job-software',
           },
         },
+        {
+          stream: sessionStream,
+          ts: 12,
+          hash: 'hash-continuation-final',
+          globalSeq: 3,
+          body: {
+            type: 'response.finalized',
+            runId: 'run-1',
+            content:
+              'Reached the current iteration slice. Continuing automatically as run-software with a 10-step budget.',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 13,
+          hash: 'hash-completed',
+          globalSeq: 4,
+          body: {
+            type: 'run.status',
+            runId: 'run-1',
+            status: 'completed',
+            note: 'chat turn completed from /api/chat',
+          },
+        },
       ],
     })
 
+    expect(projection?.runs[0]?.steps.map((step) => `${step.label}:${step.summary}`)).toEqual([
+      'Handoff:Handed off to software; for Remove hardcoded tiles from chat home page; queued job job-software.',
+    ])
     expect(projection?.runs[0]?.currentStep).toMatchObject({
       label: 'Handoff',
       summary:

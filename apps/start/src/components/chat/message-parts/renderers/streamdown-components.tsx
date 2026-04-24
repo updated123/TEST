@@ -288,3 +288,18 @@ export const streamdownStreamingComponents: Components = {
   table: Table,
   a: Link,
 }
+
+/**
+ * Mermaid rendering is implemented inside Streamdown's default code renderer.
+ * Use the native code/pre components for messages that contain Mermaid fences,
+ * while preserving the app-specific table and citation link components.
+ */
+export const streamdownStaticComponentsWithNativeCode: Components = {
+  table: Table,
+  a: Link,
+}
+
+export const streamdownStreamingComponentsWithNativeCode: Components = {
+  table: Table,
+  a: Link,
+}

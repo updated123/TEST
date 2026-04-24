@@ -194,6 +194,7 @@ const extractJobId = (value: string | undefined): string | undefined => {
 const humanizeToolName = (value: string | undefined): string => {
   const normalized = value?.trim();
   if (!normalized) return "tool";
+  if (normalized === "profile.handoff") return "Handoff";
   if (/shell|exec|command|terminal/i.test(normalized)) return "command";
   if (/aws/i.test(normalized)) return "AWS tool";
   if (/jobs\.list/i.test(normalized)) return "job status";
@@ -265,6 +266,9 @@ const summarizeRuntimeNote = (value: string | undefined, status?: AppChatContext
   }
 
   const lower = note.toLowerCase();
+  const handoffTarget = note.match(/queued\s+([a-z0-9_-]+)\s+profile\s+handoff/i)?.[1]
+    ?? note.match(/^([a-z0-9_-]+)\s+handoff\s+queued\b/i)?.[1];
+  if (handoffTarget) return `Handing off to ${handoffTarget}.`;
   if (lower.includes("queued job") || lower.includes("job queued")) return "Receipt queued the run.";
   if (lower.includes("started working") || lower.includes("chat turn started")) return "Receipt started working.";
   if (lower.includes("completed the turn") || lower.includes("chat turn completed")) return "Receipt completed the turn.";
@@ -326,6 +330,9 @@ const activityStepForReceipt = (
       };
     case "run.status": {
       if (/^objective\s+(?:blocked|canceled|completed|failed)\s+handoff$/i.test(receipt.body.note?.trim() ?? "")) {
+        return undefined;
+      }
+      if (receipt.body.status === "completed" && /\b(?:completed the turn|chat turn completed)\b/i.test(receipt.body.note?.trim() ?? "")) {
         return undefined;
       }
       const summary = summarizeRuntimeNote(receipt.body.note, receipt.body.status);
@@ -561,13 +568,12 @@ const activityStepForReceipt = (
       };
     case "response.finalized":
       if (isObjectiveHandoffRunId(runId)) return undefined;
+      if (isNonAnswerFinalText(receipt.body.content)) return undefined;
       return {
         id: receipt.hash,
         kind: "final",
         label: "Final",
-        summary: isNonAnswerFinalText(receipt.body.content)
-          ? "Continuing the run automatically."
-          : "Final answer is ready.",
+        summary: "Final answer is ready.",
         state: "completed",
         ts: receipt.ts,
         runId,
@@ -584,10 +590,20 @@ const appendActivityStep = (
   const latest = existing.at(-1);
   if (
     latest &&
-    latest.kind === next.kind &&
-    latest.label === next.label &&
-    latest.summary === next.summary &&
-    latest.state === next.state
+    (
+      (
+        latest.kind === next.kind &&
+        latest.label === next.label &&
+        (
+          (latest.summary === next.summary && latest.state === next.state)
+          || latest.label === "Handoff"
+        )
+      ) ||
+      (
+        latest.label === "Handoff" &&
+        next.label === "Handoff"
+      )
+    )
   ) {
     return [...existing.slice(0, -1), next].slice(-MAX_ACTIVITY_STEPS_PER_RUN);
   }

@@ -1,7 +1,9 @@
 import { Streamdown } from 'streamdown'
 import {
   streamdownStaticComponents,
+  streamdownStaticComponentsWithNativeCode,
   streamdownStreamingComponents,
+  streamdownStreamingComponentsWithNativeCode,
 } from './streamdown-components'
 import type {
   AssistantPartRenderContext,
@@ -13,6 +15,7 @@ import {
   useStreamdownPlugins,
 } from './use-streamdown-plugins'
 import { chatStreamdownRemarkPlugins } from './streamdown-remark-plugins'
+import { chatMermaidControls, chatMermaidOptions } from './streamdown-mermaid'
 
 function AssistantTextPart({
   isMessageStreaming,
@@ -22,21 +25,27 @@ function AssistantTextPart({
   text: string
 }) {
   const normalizedText = normalizeLooseMermaidBlocks(text)
+  const hasMermaid = containsMermaidFence(normalizedText)
   const streamdownPlugins = useStreamdownPlugins({
-    eager: containsMermaidFence(normalizedText),
+    eager: hasMermaid,
   })
 
   return (
     <Streamdown
       plugins={streamdownPlugins}
-      controls={false}
+      controls={hasMermaid ? chatMermaidControls : false}
+      mermaid={hasMermaid ? chatMermaidOptions : undefined}
       isAnimating={isMessageStreaming}
       mode={isMessageStreaming ? 'streaming' : 'static'}
       remarkPlugins={chatStreamdownRemarkPlugins}
       components={
-        isMessageStreaming
-          ? streamdownStreamingComponents
-          : streamdownStaticComponents
+        hasMermaid
+          ? isMessageStreaming
+            ? streamdownStreamingComponentsWithNativeCode
+            : streamdownStaticComponentsWithNativeCode
+          : isMessageStreaming
+            ? streamdownStreamingComponents
+            : streamdownStaticComponents
       }
       className="chat-streamdown min-w-0 max-w-full break-words [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
     >

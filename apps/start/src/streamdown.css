@@ -183,6 +183,156 @@
   border: 1px solid var(--border-base);
 }
 
+/* --- Mermaid diagrams --- */
+.chat-streamdown [data-streamdown="mermaid-block"] {
+  margin-top: 1.25rem;
+  margin-bottom: 1.25rem;
+  width: min(100%, 1200px);
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--border-base);
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.04), rgb(255 255 255 / 0)),
+    #171d27;
+  box-shadow: 0 18px 45px rgb(0 0 0 / 0.28);
+}
+
+.chat-streamdown [data-streamdown="mermaid-block"] > div:first-child {
+  height: 42px;
+  padding-right: 0.75rem;
+  padding-left: 0.75rem;
+  border-bottom: 1px solid var(--border-base);
+  color: var(--foreground-secondary);
+  letter-spacing: 0.02em;
+}
+
+.chat-streamdown [data-streamdown="mermaid-block-actions"] {
+  border-color: var(--border-base);
+  background-color: color-mix(in srgb, var(--surface-raised) 88%, transparent);
+  box-shadow: 0 12px 30px rgb(0 0 0 / 0.18);
+}
+
+.chat-streamdown [data-streamdown="mermaid-block-actions"] button {
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  border-radius: 0.375rem;
+}
+
+.chat-streamdown [data-streamdown="mermaid"],
+[data-streamdown="mermaid"] {
+  min-height: clamp(360px, 58vh, 720px);
+  background:
+    radial-gradient(circle at 18% 12%, rgb(59 130 246 / 0.22), transparent 28rem),
+    radial-gradient(circle at 82% 86%, rgb(14 165 233 / 0.13), transparent 26rem),
+    linear-gradient(180deg, #111827 0%, #0b1120 100%);
+}
+
+.chat-streamdown [data-streamdown="mermaid"] > div,
+[data-streamdown="mermaid"] > div {
+  min-height: inherit;
+}
+
+.chat-streamdown [data-streamdown="mermaid"] svg,
+[data-streamdown="mermaid"] svg {
+  width: min(100%, 1180px) !important;
+  max-width: none;
+  height: auto !important;
+  color: #e5e7eb;
+  filter: drop-shadow(0 22px 34px rgb(0 0 0 / 0.28));
+}
+
+.chat-streamdown [data-streamdown="mermaid"] svg .background,
+[data-streamdown="mermaid"] svg .background,
+.chat-streamdown [data-streamdown="mermaid"] svg rect.background,
+[data-streamdown="mermaid"] svg rect.background {
+  fill: transparent !important;
+}
+
+.chat-streamdown [data-streamdown="mermaid"] svg text,
+[data-streamdown="mermaid"] svg text,
+.chat-streamdown [data-streamdown="mermaid"] svg .nodeLabel,
+[data-streamdown="mermaid"] svg .nodeLabel,
+.chat-streamdown [data-streamdown="mermaid"] svg .edgeLabel,
+[data-streamdown="mermaid"] svg .edgeLabel,
+.chat-streamdown [data-streamdown="mermaid"] svg .label,
+[data-streamdown="mermaid"] svg .label {
+  color: #0b1220 !important;
+  fill: #0b1220 !important;
+  font-weight: 650 !important;
+  text-shadow: none !important;
+}
+
+.chat-streamdown [data-streamdown="mermaid"] svg foreignObject,
+[data-streamdown="mermaid"] svg foreignObject,
+.chat-streamdown [data-streamdown="mermaid"] svg foreignObject *,
+[data-streamdown="mermaid"] svg foreignObject * {
+  color: #0b1220 !important;
+}
+
+.chat-streamdown [data-streamdown="mermaid"] svg .node rect,
+[data-streamdown="mermaid"] svg .node rect,
+.chat-streamdown [data-streamdown="mermaid"] svg .node polygon,
+[data-streamdown="mermaid"] svg .node polygon,
+.chat-streamdown [data-streamdown="mermaid"] svg .node circle,
+[data-streamdown="mermaid"] svg .node circle,
+.chat-streamdown [data-streamdown="mermaid"] svg .node ellipse,
+[data-streamdown="mermaid"] svg .node ellipse {
+  fill: #ffffff !important;
+  stroke: #1e293b !important;
+  stroke-width: 1.75px !important;
+}
+
+.chat-streamdown [data-streamdown="mermaid"] svg .cluster rect,
+[data-streamdown="mermaid"] svg .cluster rect {
+  fill: rgb(15 23 42 / 0.62) !important;
+  stroke: #94a3b8 !important;
+  stroke-width: 2px !important;
+}
+
+.chat-streamdown [data-streamdown="mermaid"] svg .edgePath path,
+[data-streamdown="mermaid"] svg .edgePath path,
+.chat-streamdown [data-streamdown="mermaid"] svg .flowchart-link,
+[data-streamdown="mermaid"] svg .flowchart-link {
+  stroke: #e2e8f0 !important;
+  stroke-width: 2.25px !important;
+}
+
+.chat-streamdown [data-streamdown="mermaid"] svg marker path,
+[data-streamdown="mermaid"] svg marker path {
+  fill: #e2e8f0 !important;
+  stroke: #e2e8f0 !important;
+}
+
+.chat-streamdown [data-streamdown="mermaid"] svg .edgeLabel,
+[data-streamdown="mermaid"] svg .edgeLabel {
+  background-color: #ffffff !important;
+}
+
+.chat-streamdown [data-streamdown="mermaid"] svg .edgeLabel rect,
+[data-streamdown="mermaid"] svg .edgeLabel rect {
+  fill: #ffffff !important;
+  opacity: 0.95 !important;
+}
+
+.chat-streamdown [data-streamdown="mermaid"] [role="application"],
+[data-streamdown="mermaid"] [role="application"] {
+  min-height: inherit;
+}
+
+.chat-streamdown [data-streamdown="mermaid"] button,
+[data-streamdown="mermaid"] button {
+  border-color: rgb(148 163 184 / 0.28);
+  background-color: rgb(15 23 42 / 0.86);
+  color: rgb(226 232 240);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.24);
+}
+
+.chat-streamdown [data-streamdown="mermaid"] button:hover,
+[data-streamdown="mermaid"] button:hover {
+  background-color: rgb(30 41 59 / 0.92);
+  color: #ffffff;
+}
+
 .chat-streamdown [data-streamdown="inline-code"] {
   border-radius: var(--radius-sm, 0.25rem);
   padding: 0.125em 0.375em;

@@ -51,6 +51,9 @@ type ReceiptBridgeEvent = {
 }
 type ReceiptComposition = {
   readonly agentRuntime: {
+    readonly chain: (
+      stream: string,
+    ) => Promise<ReadonlyArray<{ readonly body: ReceiptBridgeEvent }>>
     readonly execute: (
       stream: string,
       command: unknown,
@@ -94,6 +97,20 @@ const resolveReceiptComposition = async (dataDir: string): Promise<ReceiptCompos
 
 const emitReceiptEventId = (): string => crypto.randomUUID()
 
+const receiptEventKey = (event: ReceiptBridgeEvent): string => JSON.stringify(event)
+
+const readExistingEventKeys = async (
+  agentRuntime: ReceiptComposition['agentRuntime'],
+  stream: string,
+  runId: string,
+): Promise<Set<string>> => {
+  const receipts = await agentRuntime.chain(stream).catch(() => [])
+  return new Set(receipts
+    .map((receipt) => receipt.body)
+    .filter((event) => event.runId === runId)
+    .map(receiptEventKey))
+}
+
 /**
  * Local app-chat receipts live alongside the shared Receipt runtime data so the
  * app can materialize transcript projections without depending on the factory
@@ -127,18 +144,29 @@ const appendChatEvents = async (input: {
   const { syncChatContextProjectionStream } = await loadReceiptBridgeDeps()
   const sessionStream = appChatSessionStream(input.threadId)
   const runStream = appChatRunStream(input.threadId, input.runId)
+  const [runKeys, sessionKeys] = await Promise.all([
+    readExistingEventKeys(agentRuntime, runStream, input.runId),
+    readExistingEventKeys(agentRuntime, sessionStream, input.runId),
+  ])
 
   for (const event of input.events) {
-    await agentRuntime.execute(runStream, {
-      type: 'emit',
-      eventId: emitReceiptEventId(),
-      event,
-    })
-    await agentRuntime.execute(sessionStream, {
-      type: 'emit',
-      eventId: emitReceiptEventId(),
-      event,
-    })
+    const key = receiptEventKey(event)
+    if (!runKeys.has(key)) {
+      runKeys.add(key)
+      await agentRuntime.execute(runStream, {
+        type: 'emit',
+        eventId: emitReceiptEventId(),
+        event,
+      })
+    }
+    if (!sessionKeys.has(key)) {
+      sessionKeys.add(key)
+      await agentRuntime.execute(sessionStream, {
+        type: 'emit',
+        eventId: emitReceiptEventId(),
+        event,
+      })
+    }
   }
 
   await syncChatContextProjectionStream(dataDir, sessionStream)

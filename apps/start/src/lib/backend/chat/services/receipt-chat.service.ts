@@ -39,6 +39,8 @@ const DEFAULT_JOB_WAIT_TIMEOUT_MS = 30_000
 const MAX_JOB_WAIT_TIMEOUT_MS = 120_000
 const MAX_RECEIPT_CHAIN_HOPS = 8
 const MAX_RECEIPT_CHAIN_DURATION_MS = 30 * 60_000
+const FACTORY_OBJECTIVE_PROGRESS_POLL_MS = 3_000
+const FACTORY_OBJECTIVE_PROGRESS_HEARTBEAT_MS = 20_000
 const AWS_CLI_TIMEOUT_MS = 30_000
 const AWS_CLI_MAX_BUFFER = 5 * 1024 * 1024
 const DEFAULT_AWS_REGION = 'us-east-1'
@@ -84,6 +86,7 @@ type ProviderApiKeyOverride = {
 }
 
 type ReceiptJobResult = {
+  readonly objectiveId?: string
   readonly runId?: string
   readonly status?: string
   readonly summary?: string
@@ -104,11 +107,30 @@ type ReceiptJob = {
   readonly id: string
   readonly status: string
   readonly payload?: {
+    readonly objectiveId?: string
     readonly stream?: string
     readonly runId?: string
   }
   readonly result?: ReceiptJobResult
   readonly lastError?: string
+}
+
+type ReceiptFactoryObjectiveProgress = {
+  readonly objectiveId?: string
+  readonly status?: string
+  readonly phase?: string
+  readonly eventType?: string
+  readonly summary?: string
+  readonly detail?: string
+  readonly progressAt?: number | string
+  readonly active?: boolean
+  readonly jobId?: string
+  readonly taskId?: string
+  readonly candidateId?: string
+}
+
+type ReceiptFactoryObjectiveProgressResponse = {
+  readonly objectiveProgress?: ReceiptFactoryObjectiveProgress
 }
 
 type ReceiptDbLike = {
@@ -326,6 +348,10 @@ const formatReceiptProgressEvent = (
   const iteration = asNumber(body.iteration)
   const tool = asString(body.tool) ?? asString(body.name)
   const summary = compactProgressLine(asString(body.summary), 180)
+  const toolInput = asRecord(body.input)
+  const handoffTarget =
+    asString(toolInput?.profileId) ??
+    summary?.match(/queued\s+([a-z0-9_-]+)\s+profile\s+handoff/i)?.[1]
 
   switch (type) {
     case 'run.configured': {
@@ -340,6 +366,7 @@ const formatReceiptProgressEvent = (
       if (!status || status === 'running') return undefined
       const note = compactProgressLine(asString(body.note), 180)
       if (status === 'completed' && isPlainContinuationProgress(note)) return undefined
+      if (status === 'completed' && /\b(?:completed the turn|chat turn completed)\b/i.test(note ?? '')) return undefined
       return note ? `Receipt run ${status}: ${note}` : `Receipt run ${status}.`
     }
     case 'iteration.started':
@@ -354,8 +381,18 @@ const formatReceiptProgressEvent = (
         ? `Recorded reasoning for iteration ${iteration}.`
         : 'Recorded reasoning for the next action.'
     case 'action.planned':
+      if (tool === 'profile.handoff') {
+        return handoffTarget
+          ? `Preparing handoff to ${handoffTarget}.`
+          : 'Preparing profile handoff.'
+      }
       return tool ? `Planned ${tool}.` : summary
     case 'tool.called':
+      if (tool === 'profile.handoff') {
+        return handoffTarget
+          ? `Handing off to ${handoffTarget}.`
+          : 'Handing off to another Factory profile.'
+      }
       return summary
         ? `${tool ?? 'Tool'}: ${summary}`
         : tool
@@ -407,6 +444,25 @@ const formatReceiptProgressEvent = (
       if (objectiveSummary) return `Factory objective update: ${objectiveSummary}.`
       return 'Factory objective updated.'
     }
+    case 'objective.execution.updated':
+      return 'Factory execution environment updated.'
+    case 'task.ready': {
+      const taskId = asString(body.taskId)
+      return taskId ? `Factory task ${taskId} is ready.` : 'Factory task is ready.'
+    }
+    case 'rebracket.applied': {
+      const reason = compactProgressLine(asString(body.reason), 140)
+      return reason ? `Factory selected the next step: ${reason}` : 'Factory selected the next step.'
+    }
+    case 'candidate.created': {
+      const candidate = asRecord(body.candidate)
+      const taskId = asString(candidate?.taskId) ?? asString(body.taskId)
+      return taskId ? `Factory started a candidate for ${taskId}.` : 'Factory started a candidate.'
+    }
+    case 'task.dispatched': {
+      const taskId = asString(body.taskId)
+      return taskId ? `Factory dispatched ${taskId}.` : 'Factory dispatched the task.'
+    }
     case 'response.finalized':
     case 'problem.set':
     case 'memory.slice':
@@ -451,6 +507,43 @@ const summarizeReceiptJobProgress = (job: ReceiptJob): string | undefined => {
   if (job.status === 'completed' && isContinuationNotice(detail)) return undefined
   return detail
 }
+
+const terminalFactoryObjectiveStatuses = new Set(['completed', 'failed', 'canceled'])
+
+const isTerminalFactoryObjectiveStatus = (status: string | undefined): boolean =>
+  Boolean(status && terminalFactoryObjectiveStatuses.has(status))
+
+const summarizeReceiptFactoryObjectiveProgress = (
+  progress: ReceiptFactoryObjectiveProgress | undefined,
+): string | undefined => {
+  if (!progress) return undefined
+  const summary = compactProgressLine(progress.summary ?? progress.detail, 180)
+  if (!summary) return undefined
+
+  const status = progress.status?.trim()
+  if (status === 'stalled') return `Factory objective appears stalled: ${summary}`
+  if (isTerminalFactoryObjectiveStatus(status)) {
+    if (status === 'completed') return `Factory objective completed: ${summary}`
+    if (status === 'failed') return `Factory objective failed: ${summary}`
+    if (status === 'canceled') return `Factory objective canceled: ${summary}`
+  }
+
+  return summary
+}
+
+const formatProgressElapsed = (ms: number): string => {
+  const seconds = Math.max(1, Math.floor(ms / 1_000))
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  const remainder = seconds % 60
+  return remainder > 0 ? `${minutes}m ${String(remainder).padStart(2, '0')}s` : `${minutes}m`
+}
+
+const formatReceiptObjectiveHeartbeat = (input: {
+  readonly summary: string
+  readonly elapsedMs: number
+}): string =>
+  `Still working (${formatProgressElapsed(input.elapsedMs)}): ${input.summary}`
 
 const formatReceiptJobFailureResponse = (job: ReceiptJob): string => {
   const failure = compactProgressLine(
@@ -902,6 +995,14 @@ const subscribeToReceiptJobProgress = async (input: {
       .filter((runId): runId is string => Boolean(runId)),
   )
   const trackedObjectiveIds = new Set<string>()
+  const objectiveProgressState = new Map<
+    string,
+    {
+      readonly firstSeenAt: number
+      readonly lastRawSummary?: string
+      readonly lastEmittedAt: number
+    }
+  >()
 
   const emitSnapshot = async (): Promise<boolean> => {
     const job = await fetchJson<ReceiptJob>({
@@ -914,6 +1015,10 @@ const subscribeToReceiptJobProgress = async (input: {
     if (payloadRunId) trackedRunIds.add(payloadRunId)
     if (resultRunId) trackedRunIds.add(resultRunId)
     if (followUpRunId) trackedRunIds.add(followUpRunId)
+    const payloadObjectiveId = job.payload?.objectiveId?.trim()
+    const resultObjectiveId = job.result?.objectiveId?.trim()
+    if (payloadObjectiveId) trackedObjectiveIds.add(payloadObjectiveId)
+    if (resultObjectiveId) trackedObjectiveIds.add(resultObjectiveId)
 
     const summary = summarizeReceiptJobProgress(job)
     if (summary && summary !== lastSummary && !isPlainContinuationProgress(summary)) {
@@ -969,9 +1074,76 @@ const subscribeToReceiptJobProgress = async (input: {
     }
   }
 
+  const emitObjectiveProgress = async (): Promise<void> => {
+    if (trackedObjectiveIds.size === 0) return
+
+    for (const objectiveId of trackedObjectiveIds) {
+      const response = await fetchJson<ReceiptFactoryObjectiveProgressResponse>({
+        url: `${input.serverUrl}/factory/api/objectives/${encodeURIComponent(objectiveId)}/live-status`,
+        init: { signal: controller.signal },
+      }).catch((error) => {
+        if (controller.signal.aborted || isAbortError(error)) throw error
+        return undefined
+      })
+      const progress = response?.objectiveProgress
+      const rawSummary = summarizeReceiptFactoryObjectiveProgress(progress)
+      if (!rawSummary) continue
+
+      const now = Date.now()
+      const previous = objectiveProgressState.get(objectiveId)
+      const firstSeenAt = previous?.firstSeenAt ?? now
+      const progressStatus = progress?.status?.trim()
+      const objectiveIsLive =
+        progressStatus !== 'stalled' &&
+        (
+          progress?.active === true ||
+          !isTerminalFactoryObjectiveStatus(progressStatus)
+        )
+      const shouldHeartbeat =
+        objectiveIsLive &&
+        previous?.lastRawSummary === rawSummary &&
+        now - previous.lastEmittedAt >= FACTORY_OBJECTIVE_PROGRESS_HEARTBEAT_MS
+      const summary = shouldHeartbeat
+        ? formatReceiptObjectiveHeartbeat({
+            summary: rawSummary,
+            elapsedMs: now - firstSeenAt,
+          })
+        : rawSummary
+
+      objectiveProgressState.set(objectiveId, {
+        firstSeenAt,
+        lastRawSummary: rawSummary,
+        lastEmittedAt:
+          summary !== lastSummary || shouldHeartbeat
+            ? now
+            : previous?.lastEmittedAt ?? now,
+      })
+
+      if (summary === lastSummary) continue
+      lastSummary = summary
+      input.onProgress(summary, {
+        id: progress?.jobId ?? input.jobId,
+        status: objectiveIsLive ? 'running' : progress?.status ?? 'completed',
+        result: {
+          objectiveId,
+          status: progress?.status,
+          summary: rawSummary,
+        },
+      })
+    }
+  }
+
+  const pollObjectiveProgress = async (): Promise<void> => {
+    while (!controller.signal.aborted) {
+      await emitObjectiveProgress()
+      await sleep(FACTORY_OBJECTIVE_PROGRESS_POLL_MS, controller.signal)
+    }
+  }
+
   try {
     const terminal = await emitSnapshot()
     await emitReceiptProgress()
+    await emitObjectiveProgress()
     if (terminal && !input.sessionStream) return
 
     const streams = [
@@ -981,6 +1153,7 @@ const subscribeToReceiptJobProgress = async (input: {
         onEvent: async () => {
           const jobTerminal = await emitSnapshot()
           await emitReceiptProgress()
+          await emitObjectiveProgress()
           if (jobTerminal && !input.sessionStream) controller.abort()
         },
       }),
@@ -990,9 +1163,15 @@ const subscribeToReceiptJobProgress = async (input: {
         consumeReceiptSse({
           url: `${input.serverUrl}/receipt/stream`,
           abortSignal: controller.signal,
-          onEvent: emitReceiptProgress,
+          onEvent: async () => {
+            await emitReceiptProgress()
+            await emitObjectiveProgress()
+          },
         }),
       )
+    }
+    if (input.sessionStream) {
+      streams.push(pollObjectiveProgress())
     }
 
     await Promise.allSettled(streams)
@@ -1141,76 +1320,6 @@ export class ReceiptChatService extends ServiceMap.Service<
                   }
                 }
 
-                const settleReceiptJobInBackground = (input: {
-                  readonly jobId: string
-                }): void => {
-                  const jobId = input.jobId
-
-                  void (async () => {
-                    try {
-                      const settledJob = await waitForReceiptJob({
-                        serverUrl,
-                        initialJobId: jobId,
-                      })
-                      const finalStatus = settledJob.status
-                      const finalResponse = await resolveReceiptFinalResponse({
-                        job: settledJob,
-                        serverUrl,
-                      })
-
-                      if (finalStatus !== 'completed') {
-                        const failureResponse =
-                          formatReceiptJobFailureResponse(settledJob)
-                        await recordChatTurnFailed({
-                          threadId,
-                          runId: requestId,
-                          errorMessage: failureResponse,
-                        }).catch(() => undefined)
-                        await onAsyncSettled?.({
-                          jobId: settledJob.id,
-                          ok: false,
-                          finalContent: failureResponse,
-                          errorMessage: failureResponse,
-                        }).catch(() => undefined)
-                        return
-                      }
-
-                      if (!finalResponse) {
-                        throw new Error(
-                          'Receipt job completed without a final response',
-                        )
-                      }
-
-                      const normalizedFinalResponse =
-                        normalizeFinalAnswerForChat(finalResponse)
-                      await recordChatTurnCompleted({
-                        threadId,
-                        runId: requestId,
-                        assistantText: normalizedFinalResponse,
-                      }).catch(() => undefined)
-                      await onAsyncSettled?.({
-                        jobId: settledJob.id,
-                        ok: true,
-                        finalContent: normalizedFinalResponse,
-                      }).catch(() => undefined)
-                    } catch (error) {
-                      const errorMessage = toReadableErrorMessage(error)
-                      await recordChatTurnFailed({
-                        threadId,
-                        runId: requestId,
-                        errorMessage,
-                      }).catch(() => undefined)
-                      await onAsyncSettled?.({
-                        jobId,
-                        ok: false,
-                        finalContent:
-                          'Receipt stopped before completing this response.',
-                        errorMessage,
-                      }).catch(() => undefined)
-                    }
-                  })()
-                }
-
                 try {
                   if (shouldUseAwsEc2InventoryFastPath(userText)) {
                     writeProgress({
@@ -1307,7 +1416,6 @@ export class ReceiptChatService extends ServiceMap.Service<
                     jobId: enqueuedJobId,
                     initialContent: '',
                   })
-                  settleReceiptJobInBackground({ jobId: enqueuedJobId })
 
                   // Keep the chat transport open for Receipt-backed work. The
                   // progress subscriber follows both job state and receipt-log
@@ -1449,6 +1557,7 @@ export const __receiptChatInternals = {
   buildReceiptProblem,
   describeEc2Instances,
   formatReceiptJobFailureResponse,
+  formatReceiptObjectiveHeartbeat,
   formatReceiptProgressEvent,
   formatInventoryRowsMarkdown,
   listS3Buckets,
@@ -1457,6 +1566,7 @@ export const __receiptChatInternals = {
   resolveReceiptFactoryProfileMemoryScope,
   shouldUseAwsEc2InventoryFastPath,
   shouldUseAwsS3InventoryFastPath,
+  summarizeReceiptFactoryObjectiveProgress,
   waitForReceiptJob,
   resolveReceiptServerUrl,
   MAX_JOB_WAIT_TIMEOUT_MS,

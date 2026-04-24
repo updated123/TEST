@@ -6845,6 +6845,14 @@ export class FactoryService {
         return `integration ready: ${event.summary}`;
       case "integration.promoted":
         return `promoted: ${event.summary}`;
+      case "objective.execution.updated":
+        return "Factory execution environment updated.";
+      case "task.ready":
+        return `${event.taskId} ready for dispatch.`;
+      case "candidate.created":
+        return `${event.candidate.candidateId} started for ${event.candidate.taskId}.`;
+      case "task.dispatched":
+        return `${event.taskId} dispatched as ${event.candidateId}.`;
       case "rebracket.applied":
         return `orchestration chose ${event.selectedActionId ?? "none"}: ${event.reason}`;
       default:

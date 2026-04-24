@@ -131,6 +131,36 @@ test("slot release: blocking an objective admits the next queued objective", asy
   expect(refreshedSecond.scheduler.slotState).toBe("active");
 }, 30_000);
 
+test("slot release: blocked objective is released only once across repeated rebalances", async () => {
+  const dataDir = await createTempDir("slots-block-single-release");
+  const repoRoot = await createSourceRepo();
+  const service = createService(dataDir, repoRoot);
+
+  const first = await service.createObjective({ title: "First", prompt: "hold slot", checks: ["true"] });
+  const second = await service.createObjective({ title: "Second", prompt: "wait", checks: ["true"] });
+
+  await emitEvent(service, first.objectiveId, {
+    type: "objective.blocked", objectiveId: first.objectiveId,
+    reason: "test block", summary: "blocked", blockedAt: Date.now(),
+  });
+  await service.reactObjective(first.objectiveId);
+
+  const releasedState = await service.getObjectiveState(first.objectiveId);
+  expect(releasedState.scheduler.slotState).toBe("released");
+  expect((await service.getObjective(second.objectiveId)).scheduler.slotState).toBe("active");
+
+  await service.resumeObjectives();
+  await service.runObjectiveControl({
+    kind: "factory.objective.control",
+    objectiveId: first.objectiveId,
+    reason: "reconcile",
+  });
+  await service.reactObjective(first.objectiveId);
+
+  const receipts = await service.listObjectiveReceipts(first.objectiveId, { limit: 40 });
+  expect(receipts.filter((receipt) => receipt.type === "objective.slot.released")).toHaveLength(1);
+}, 30_000);
+
 test("slot release: failing an objective admits the next queued objective", async () => {
   const dataDir = await createTempDir("slots-fail");
   const repoRoot = await createSourceRepo();

@@ -439,6 +439,88 @@ test("agent uses native structured actions when available", async () => {
   }
 });
 
+test("agent run replay returns the completed run without duplicating receipts", async () => {
+  const dir = await mkTmp("receipt-agent-idempotent-replay");
+  const dataDir = path.join(dir, "data");
+  const workspaceRoot = path.join(dir, "workspace");
+
+  await fs.mkdir(dataDir, { recursive: true });
+  await fs.mkdir(workspaceRoot, { recursive: true });
+
+  const runtime = mkRuntime(dataDir);
+  const memoryTools = mkMemoryTools();
+  const delegationTools = mkDelegationTools();
+  let structuredCalls = 0;
+  const input: AgentRunInput = {
+    stream: "agents/agent",
+    runId: "idempotent_replay",
+    problem: "Finish once.",
+    config: {
+      maxIterations: 1,
+      maxToolOutputChars: 2000,
+      memoryScope: "agent",
+      workspace: ".",
+    },
+    runtime,
+    prompts: {
+      system: "",
+      user: {
+        loop: "{{problem}}\\n{{transcript}}\\n{{memory}}\\n{{workspace}}",
+      },
+    },
+    llmText: async () => "unused",
+    llmStructured: async () => {
+      structuredCalls += 1;
+      return {
+        parsed: {
+          thought: "done",
+          action: {
+            type: "final",
+            name: null,
+            input: "{}",
+            text: "final answer",
+          },
+        },
+        raw: "{\"thought\":\"done\",\"action\":{\"type\":\"final\",\"name\":null,\"input\":\"{}\",\"text\":\"final answer\"}}",
+      };
+    },
+    model: "test-model",
+    apiReady: true,
+    memoryTools,
+    delegationTools,
+    workspaceRoot,
+  };
+
+  try {
+    const first = await runAgent(input);
+    const second = await runAgent(input);
+
+    const runChain = await runtime.chain("agents/agent/runs/idempotent_replay");
+    const indexChain = await runtime.chain("agents/agent");
+    const finalizedInRun = runChain.filter((receipt) =>
+      receipt.body.type === "response.finalized" && receipt.body.runId === "idempotent_replay"
+    );
+    const finalizedInIndex = indexChain.filter((receipt) =>
+      receipt.body.type === "response.finalized" && receipt.body.runId === "idempotent_replay"
+    );
+    const completedStatuses = runChain.filter((receipt) =>
+      receipt.body.type === "run.status"
+      && receipt.body.runId === "idempotent_replay"
+      && receipt.body.status === "completed"
+    );
+
+    expect(first.status).toBe("completed");
+    expect(second.status).toBe("completed");
+    expect(second.finalResponse).toBe("final answer");
+    expect(structuredCalls).toBe(1);
+    expect(finalizedInRun).toHaveLength(1);
+    expect(finalizedInIndex).toHaveLength(1);
+    expect(completedStatuses).toHaveLength(1);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("agent fails fast when native structured action fails", async () => {
   const dir = await mkTmp("receipt-agent-structured-fallback");
   const dataDir = path.join(dir, "data");

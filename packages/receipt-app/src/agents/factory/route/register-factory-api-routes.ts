@@ -24,6 +24,8 @@ import {
 } from "../../../services/factory-service";
 import { readPersistedObjectiveAuditMetadata } from "../../../services/factory/objective-audit-artifacts";
 import { readPersistedSystemImprovementReport } from "../../../services/factory/system-improvement-artifacts";
+import { buildFactoryObjectiveLoadingState } from "../../../services/factory/live-status";
+import { inferObjectiveLiveOutputFocusFromDetail } from "../../../services/factory/live-output";
 import {
   buildSystemAutoFixObjectiveInput,
   findExistingSystemAutoFixObjective,
@@ -731,6 +733,39 @@ export const registerFactoryApiRoutes = (input: {
 
   app.get(`${basePath}/api/objectives/:id`, async (c) => wrap(
     async () => ({ objective: await service.getObjective(c.req.param("id")) }),
+    (body) => json(200, body),
+  ));
+
+  app.get(`${basePath}/api/objectives/:id/live-status`, async (c) => wrap(
+    async () => {
+      const objectiveId = c.req.param("id");
+      const detail = await service.getObjective(objectiveId);
+      const live = await service.buildLiveProjection(objectiveId);
+      const focus = inferObjectiveLiveOutputFocusFromDetail(detail);
+      const liveOutput = focus
+        ? await service.getObjectiveLiveOutput(
+            objectiveId,
+            focus.focusKind,
+            focus.focusId,
+          ).catch(() => undefined)
+        : undefined;
+      const loading = buildFactoryObjectiveLoadingState({ detail, live });
+      return {
+        objectiveProgress: {
+          objectiveId,
+          status: liveOutput?.status ?? detail.status,
+          phase: liveOutput?.progressPhase ?? detail.phaseDetail ?? detail.phase,
+          eventType: liveOutput?.progressEventType,
+          summary: liveOutput?.summary ?? loading.summary,
+          detail: liveOutput?.progressDetail ?? loading.detail,
+          progressAt: liveOutput?.progressAt,
+          active: liveOutput?.active ?? live.activeTasks.length > 0,
+          jobId: liveOutput?.jobId,
+          taskId: liveOutput?.taskId,
+          candidateId: liveOutput?.candidateId,
+        },
+      };
+    },
     (body) => json(200, body),
   ));
 

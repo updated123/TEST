@@ -11,7 +11,7 @@ import type { Chain } from "@receipt/core/types";
 import type { Runtime } from "@receipt/core/runtime";
 import { clampNumber, type AgentRunControl, createQueuedEmitter } from "../engine/runtime/workflow";
 import type { MemoryTools } from "../adapters/memory-tools";
-import type { AgentCmd, AgentEvent, AgentState } from "../modules/agent";
+import { initial as initialAgentState, type AgentCmd, type AgentEvent, type AgentState } from "../modules/agent";
 import type { FailureRecord } from "../modules/failure";
 import { agentRunStream } from "./agent.streams";
 import type { DelegationTools } from "../adapters/delegation";
@@ -456,6 +456,24 @@ const deriveTranscriptLines = (chain: Chain<AgentEvent>, limit: number): Readonl
 const compactRawModelOutput = (raw: string): string =>
   raw.trim().replace(/\s+/g, " ").slice(0, 800);
 
+const agentEventDedupeKey = (event: AgentEvent): string =>
+  JSON.stringify(event);
+
+// Queue retries can invoke the same runId again after receipts were already
+// committed. Seed exact event-body keys from both run and index streams so a
+// replay repairs missing indexed receipts without appending duplicate history.
+const seedAgentEventDedupeKeys = async (
+  runtime: Runtime<AgentCmd, AgentEvent, AgentState>,
+  stream: string,
+  runId: string,
+): Promise<Set<string>> => {
+  const receipts = await runtime.chain(stream).catch(() => []);
+  return new Set(receipts
+    .map((receipt) => receipt.body)
+    .filter((event) => event.runId === runId)
+    .map(agentEventDedupeKey));
+};
+
 class TerminalAgentFailure extends Error {
   readonly failure: FailureRecord;
 
@@ -530,10 +548,44 @@ export const runAgent = async (input: AgentRunInput): Promise<AgentRunResult> =>
     wrap: (event, meta) => ({ type: "emit", event, eventId: meta.eventId } as AgentCmd),
     onError: (err) => console.error("agent index emit failed", err),
   });
+  const [existingRunState, runEventKeys, indexEventKeys] = await Promise.all([
+    input.runtime.state(runStream).catch(() => initialAgentState),
+    seedAgentEventDedupeKeys(input.runtime, runStream, input.runId),
+    seedAgentEventDedupeKeys(input.runtime, baseStream, input.runId),
+  ]);
+
+  const existingIndexedFinalKey = existingRunState.finalResponse
+    ? agentEventDedupeKey({
+        type: "response.finalized",
+        runId: input.runId,
+        agentId: "orchestrator",
+        content: existingRunState.finalResponse,
+      })
+    : undefined;
+  if (
+    existingRunState.status === "completed"
+    && existingRunState.finalResponse
+    && existingIndexedFinalKey
+    && (baseStream === runStream || indexEventKeys.has(existingIndexedFinalKey))
+  ) {
+    return buildAgentRunResult({
+      runId: input.runId,
+      stream: baseStream,
+      runStream,
+      state: existingRunState,
+    });
+  }
 
   const emit = async (event: AgentEvent, index = false): Promise<void> => {
-    await emitRun(event);
-    if (index) await emitIndex(event);
+    const key = agentEventDedupeKey(event);
+    if (!runEventKeys.has(key)) {
+      runEventKeys.add(key);
+      await emitRun(event);
+    }
+    if (index && !indexEventKeys.has(key)) {
+      indexEventKeys.add(key);
+      await emitIndex(event);
+    }
   };
 
   const emitFailure = async (failure: FailureRecord, index = true): Promise<void> => {
