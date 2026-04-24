@@ -16,6 +16,7 @@ import {
   toReadableErrorCause,
   toReadableErrorMessage,
 } from '../domain/error-formatting'
+import { ModelGatewayService } from './model-gateway.service'
 import {
   recordChatTurnCompleted,
   recordChatTurnFailed,
@@ -49,6 +50,10 @@ const AWS_REGION_PATTERN =
 const AWS_PROFILE_PATTERN = /(?:--profile\s+|profile\s+)([A-Za-z0-9._-]+)/i
 const CODEX_CHILD_COMPLETED_PATTERN =
   /\bcodex child\s+([A-Za-z0-9_-]+)\s+completed\b/i
+const MERMAID_REQUEST_PATTERN =
+  /\b(?:mermaid|flow\s*chart|flowchart|sequence\s+diagram|state\s+diagram|class\s+diagram|er\s+diagram|entity\s+relationship\s+diagram|journey\s+map|git\s+graph|architecture\s+diagram|timeline\s+diagram|mind\s*map|quadrant\s+chart|diagram|chart|graph|visuali[sz]e|visuali[sz]ation)\b/i
+const RECEIPT_INVESTIGATION_PATTERN =
+  /\b(?:repo|repository|codebase|workspace|project|source\s+code|file|files|folder|folders|local|machine|environment|env\b|terminal|command|shell|aws\s+cli|kubectl|terraform|inventory|inspect|scan|analy[sz]e|infer|discover|current|live|actual|running|deployed|deployment|account|cluster|vpc|subnet|ec2|s3|rds|lambda)\b/i
 
 const execFileAsync = promisify(execFile)
 
@@ -258,6 +263,17 @@ const asNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value)
     ? value
     : undefined
+
+const shouldPreferMermaidResponse = (value: string | undefined): boolean =>
+  MERMAID_REQUEST_PATTERN.test(value ?? '')
+
+const shouldUseDirectModelMermaidPath = (value: string | undefined): boolean => {
+  const request = value?.trim()
+  if (!request) return false
+
+  return shouldPreferMermaidResponse(request) &&
+    !RECEIPT_INVESTIGATION_PATTERN.test(request)
+}
 
 const parseJsonRecord = (value: string | undefined): Record<string, unknown> | undefined => {
   if (!value) return undefined
@@ -729,19 +745,42 @@ const listS3Buckets = async (
 const buildReceiptProblem = (input: {
   readonly userText?: string
   readonly threadId: string
+  readonly systemPrompt?: string
 }): string => {
   const userText = input.userText?.trim() || 'Respond to the latest user message.'
-  return [
+  const problemLines = [
     'You are handling a Receipt app chat turn.',
     'Use the real Receipt supervisor runtime.',
     'When the request needs local inspection, shell commands, cloud inventory, AWS CLI, environment checks, or other machine-context work, prefer Factory dispatch through the Receipt objective runtime instead of answering from prior knowledge.',
     'For simple read-only inventory or inspection requests, run the minimum command needed and return the result; do not start Factory objectives or implementation workflows unless the user asks for code changes, retries, candidates, or Factory work.',
     'Return the final answer for the end user once the investigation is complete.',
     `Thread: ${input.threadId}`,
+  ]
+
+  const systemPrompt = input.systemPrompt?.trim()
+  if (systemPrompt) {
+    problemLines.push(
+      '',
+      'Additional chat instructions:',
+      systemPrompt,
+    )
+  }
+
+  if (shouldPreferMermaidResponse(userText)) {
+    problemLines.push(
+      '',
+      'When the user explicitly asks for a diagram, flowchart, or Mermaid output, include at least one fenced ```mermaid block in the final answer.',
+      'Choose the Mermaid diagram type that best matches the request, keep node labels concise, and follow the diagram with a short plain-language explanation.',
+    )
+  }
+
+  problemLines.push(
     '',
     'User request:',
     userText,
-  ].join('\n')
+  )
+
+  return problemLines.join('\n')
 }
 
 /**
@@ -1188,28 +1227,64 @@ export class ReceiptChatService extends ServiceMap.Service<
   ReceiptChatService,
   ReceiptChatServiceShape
 >()('chat-backend/ReceiptChatService') {
-  static readonly layer = Layer.succeed(this, {
-    streamResponse: Effect.fn('ReceiptChatService.streamResponse')(
-      ({
-        model,
-        requestId,
-        threadId,
-        userId,
-        organizationId,
-        route,
-        trigger,
-        userText,
-        startedAt,
-        generateMessageId,
-        onFinish,
-        onError,
-        onAsyncQueued,
-        onAsyncSettled,
-        headers,
-        abortSignal,
-      }) =>
-        Effect.tryPromise({
-          try: async () => {
+  static readonly layer = Layer.effect(
+    this,
+    Effect.gen(function* () {
+      const modelGateway = yield* ModelGatewayService
+
+      return {
+        streamResponse: Effect.fn('ReceiptChatService.streamResponse')(
+          ({
+            messages,
+            originalMessages,
+            model,
+            providerApiKeyOverride,
+            systemPrompt,
+            requestId,
+            threadId,
+            userId,
+            organizationId,
+            route,
+            trigger,
+            userText,
+            startedAt,
+            generateMessageId,
+            onFinish,
+            onError,
+            onAsyncQueued,
+            onAsyncSettled,
+            headers,
+            abortSignal,
+          }) =>
+            Effect.tryPromise({
+              try: async () => {
+                if (shouldUseDirectModelMermaidPath(userText)) {
+                  const directResult = await Effect.runPromise(
+                    modelGateway.streamResponse({
+                      messages: [...messages],
+                      model,
+                      providerApiKeyOverride,
+                      systemPrompt,
+                      requestId,
+                      tools: {},
+                      activeTools: [],
+                      abortSignal,
+                    }),
+                  )
+
+                  return {
+                    response: directResult.toUIMessageStreamResponse({
+                      headers,
+                      originalMessages: [...originalMessages],
+                      generateMessageId,
+                      onFinish,
+                      onError,
+                    }),
+                    totalUsage: Promise.resolve(directResult.totalUsage),
+                    providerMetadata: Promise.resolve(directResult.providerMetadata),
+                  }
+                }
+
             const assistantMessageId = generateMessageId()
             const textPartId = crypto.randomUUID()
             const serverUrl = resolveReceiptServerUrl()
@@ -1371,6 +1446,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                         profileId: factoryProfileId,
                         chatId: threadId,
                         problem: buildReceiptProblem({
+                          systemPrompt,
                           userText,
                           threadId,
                         }),
@@ -1538,19 +1614,21 @@ export class ReceiptChatService extends ServiceMap.Service<
               totalUsage,
               providerMetadata: Promise.resolve(undefined),
             }
-          },
-          catch: (error) =>
-            new ModelProviderError({
-              message: toReadableErrorMessage(
-                error,
-                'Receipt chat failed to start stream',
-              ),
-              requestId,
-              cause: toReadableErrorCause(error),
+              },
+              catch: (error) =>
+                new ModelProviderError({
+                  message: toReadableErrorMessage(
+                    error,
+                    'Receipt chat failed to start stream',
+                  ),
+                  requestId,
+                  cause: toReadableErrorCause(error),
+                }),
             }),
-        }),
-    ),
-  })
+        ),
+      }
+    }),
+  )
 }
 
 export const __receiptChatInternals = {
@@ -1564,6 +1642,7 @@ export const __receiptChatInternals = {
   resolveReceiptFinalResponse,
   resolveReceiptFactoryProfileId,
   resolveReceiptFactoryProfileMemoryScope,
+  shouldUseDirectModelMermaidPath,
   shouldUseAwsEc2InventoryFastPath,
   shouldUseAwsS3InventoryFastPath,
   summarizeReceiptFactoryObjectiveProgress,

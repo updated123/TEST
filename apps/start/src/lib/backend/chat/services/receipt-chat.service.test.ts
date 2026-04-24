@@ -96,6 +96,54 @@ describe('ReceiptChatService internals', () => {
     ).toContain('do not start Factory objectives')
   })
 
+  it('adds Mermaid authoring guidance for explicit diagram requests', () => {
+    const problem = __receiptChatInternals.buildReceiptProblem({
+      threadId: 'thread-test',
+      userText: 'Create a mermaid flowchart for our AWS request path',
+    })
+
+    expect(problem).toContain('include at least one fenced ```mermaid block')
+    expect(problem).toContain(
+      'follow the diagram with a short plain-language explanation',
+    )
+  })
+
+  it('does not force Mermaid output for normal text-only requests', () => {
+    const problem = __receiptChatInternals.buildReceiptProblem({
+      threadId: 'thread-test',
+      userText: 'Summarize the deployment plan in a few bullets',
+    })
+
+    expect(problem).not.toContain('```mermaid')
+  })
+
+  it('routes plain Mermaid authoring requests through the direct model path', () => {
+    expect(
+      __receiptChatInternals.shouldUseDirectModelMermaidPath(
+        'Create a mermaid flowchart of the user signup flow',
+      ),
+    ).toBe(true)
+  })
+
+  it('keeps repo-aware diagram requests on the Receipt investigation path', () => {
+    expect(
+      __receiptChatInternals.shouldUseDirectModelMermaidPath(
+        'Inspect the repo and create a mermaid architecture diagram',
+      ),
+    ).toBe(false)
+  })
+
+  it('preserves additional chat instructions in the Receipt problem', () => {
+    const problem = __receiptChatInternals.buildReceiptProblem({
+      threadId: 'thread-test',
+      userText: 'Show me the latest run status',
+      systemPrompt: 'Keep responses concise and operator-focused.',
+    })
+
+    expect(problem).toContain('Additional chat instructions:')
+    expect(problem).toContain('Keep responses concise and operator-focused.')
+  })
+
   it('defaults /api/chat Factory runs to the generalist profile without UI profile input', () => {
     const originalProfile = process.env.RECEIPT_APP_CHAT_PROFILE_ID
     const originalFallbackProfile = process.env.RECEIPT_FACTORY_CHAT_PROFILE_ID
