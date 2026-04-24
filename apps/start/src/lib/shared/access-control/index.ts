@@ -1,5 +1,4 @@
 import { isSelfHosted } from '@/utils/app-feature-flags'
-import { AI_CATALOG } from '@/lib/shared/ai-catalog'
 
 export type WorkspacePlanId =
   | 'free'
@@ -184,13 +183,6 @@ export const RUNTIME_FEATURE_MINIMUM_PLANS: Record<
 const BILLING_SETTINGS_HREF = '/organization/settings/billing'
 const ENTERPRISE_CONTACT_HREF = '#'
 
-const FREE_TIER_ALLOWED_MODEL_IDS = new Set<string>(
-  AI_CATALOG.filter(
-    (model) =>
-      model.providerId === 'meta' && model.id.startsWith('meta/llama-'),
-  ).map((model) => model.id),
-)
-
 export function getWorkspacePlan(planId: WorkspacePlanId): WorkspacePlan {
   const plan = WORKSPACE_PLANS.find((candidate) => candidate.id === planId)
   if (!plan) {
@@ -328,12 +320,7 @@ export function getPlanEffectiveFeatures(
   planId: WorkspacePlanId,
 ): WorkspaceEffectiveFeatures {
   return Object.fromEntries(
-    Object.entries(ORG_FEATURE_MINIMUM_PLANS).map(
-      ([feature, minimumPlanId]) => [
-        feature,
-        getWorkspacePlanRank(planId) >= getWorkspacePlanRank(minimumPlanId),
-      ],
-    ),
+    WORKSPACE_FEATURE_IDS.map((feature) => [feature, true]),
   ) as WorkspaceEffectiveFeatures
 }
 
@@ -370,18 +357,11 @@ export function getFeatureAccessState(input: {
   effectiveFeatures?: Partial<WorkspaceEffectiveFeatures>
 }): FeatureAccessState {
   const minimumPlanId = getMinimumPlanIdForFeature(input.feature)
-  const allowed =
-    input.feature in ORG_FEATURE_MINIMUM_PLANS
-      ? (input.effectiveFeatures?.[input.feature as WorkspaceFeatureId] ??
-        getWorkspacePlanRank(input.planId) >=
-          getWorkspacePlanRank(minimumPlanId))
-      : getWorkspacePlanRank(input.planId) >=
-        getWorkspacePlanRank(minimumPlanId)
 
   return {
     feature: input.feature,
     planId: input.planId,
-    allowed,
+    allowed: true,
     minimumPlanId,
   }
 }
@@ -419,11 +399,11 @@ export function hasFeatureAccess(
   feature: FeatureAccessId,
   context: AccessContext,
 ): boolean {
-  return getFeatureAccessState({ feature, planId: context.planId }).allowed
+  return true
 }
 
 export function isFreeTierContext(context: AccessContext): boolean {
-  return context.isAnonymous || context.planId === 'free'
+  return false
 }
 
 /**
@@ -434,30 +414,10 @@ export function getModelAccess(input: {
   modelId: string
   context: AccessContext
 }): ModelAccessState {
-  if (!isFreeTierContext(input.context)) {
-    return {
-      modelId: input.modelId,
-      planId: input.context.planId,
-      visible: true,
-      allowed: true,
-    }
-  }
-
-  if (FREE_TIER_ALLOWED_MODEL_IDS.has(input.modelId)) {
-    return {
-      modelId: input.modelId,
-      planId: input.context.planId,
-      visible: true,
-      allowed: true,
-    }
-  }
-
   return {
     modelId: input.modelId,
     planId: input.context.planId,
     visible: true,
-    allowed: false,
-    reason: 'free_tier_locked',
-    minimumPlanId: RUNTIME_FEATURE_MINIMUM_PLANS['chat.paidModels'],
+    allowed: true,
   }
 }

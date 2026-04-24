@@ -32,6 +32,7 @@ export function SidebarNavItem({
     contextMenuContent,
     label: customLabel,
     disableLink,
+    className,
   } = item
 
   const isActionItem = typeof onSelect === 'function'
@@ -66,6 +67,7 @@ export function SidebarNavItem({
       className={cn(
         buttonVariants({ variant: 'sidebarNavItem', size: 'sidebarNavItem' }),
         'group bg-surface-inverse/5',
+        className,
       )}
       role="presentation"
     >
@@ -79,7 +81,12 @@ export function SidebarNavItem({
       </span>
     </div>
   ) : isActionItem ? (
-    <Button asChild variant="sidebarNavItem" size="sidebarNavItem">
+    <Button
+      asChild
+      variant="sidebarNavItem"
+      size="sidebarNavItem"
+      className={className}
+    >
       <a
         href={href ?? '#'}
         data-active={isActive}
@@ -95,7 +102,12 @@ export function SidebarNavItem({
       </a>
     </Button>
   ) : (
-    <Button asChild variant="sidebarNavItem" size="sidebarNavItem">
+    <Button
+      asChild
+      variant="sidebarNavItem"
+      size="sidebarNavItem"
+      className={className}
+    >
       <Link
         to={href}
         /**

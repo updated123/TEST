@@ -14,7 +14,17 @@ export {
   parseAppChatSessionStream,
 } from '../../../../../../packages/receipt-app/src/agents/app/chat-context.ts'
 export { repoKeyForRoot } from '../../../../../../packages/receipt-app/src/services/factory-chat-profiles.ts'
-export { syncChatContextProjectionStream } from '../../../../../../packages/receipt-app/src/db/projectors.ts'
+export {
+  syncChangedChatContextProjections,
+  syncChatContextProjectionStream,
+} from '../../../../../../packages/receipt-app/src/db/projectors.ts'
+export {
+  countReceiptsInStream,
+  getReceiptDb,
+  listReceiptStreams,
+  readReceiptsByStream,
+} from '../../../../../../packages/receipt-app/src/db/client.ts'
 export { readSessionHistory } from '../../../../../../packages/receipt-app/src/services/session-history.ts'
+export { buildReceiptTimeline } from '../../../../../../packages/receipt-app/src/adapters/receipt-tools.ts'
 export type { AgentEvent } from '../../../../../../packages/receipt-app/src/modules/agent.ts'
 export * from './chat-bridge'

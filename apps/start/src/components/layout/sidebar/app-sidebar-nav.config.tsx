@@ -37,6 +37,8 @@ export type NavItemType = {
   label?: React.ReactNode
   /** When true, item is not a link (e.g. while editing). */
   disableLink?: boolean
+  /** Optional extra classes for the row wrapper. */
+  className?: string
 }
 
 export type NavSection = {

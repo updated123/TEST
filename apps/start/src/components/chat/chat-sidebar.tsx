@@ -14,12 +14,12 @@ import { Button, buttonVariants } from '@receipt/ui/button'
 import { copyToClipboard } from '@receipt/utils'
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle'
 import Copy from 'lucide-react/dist/esm/icons/copy'
-import Link2 from 'lucide-react/dist/esm/icons/link-2'
 import MessageCircle from 'lucide-react/dist/esm/icons/message-circle'
 import Pencil from 'lucide-react/dist/esm/icons/pencil'
 import Pin from 'lucide-react/dist/esm/icons/pin'
 import PinOff from 'lucide-react/dist/esm/icons/pin-off'
 import Search from 'lucide-react/dist/esm/icons/search'
+import Target from 'lucide-react/dist/esm/icons/target'
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2'
 import { SidebarGroupTooltip } from '@receipt/ui/tooltip'
 import { ContextMenuItem, ContextMenuSeparator } from '@receipt/ui/context-menu'
@@ -57,7 +57,7 @@ const GROUP_HEADER_HEIGHT = 24
 const THREAD_ROW_OVERSCAN = 8
 const HISTORY_SCROLL_STATE_KEY = 'chatSidebarHistory'
 const THREAD_ROW_SHELL_CLASS =
-  'min-h-[2.25rem] pr-3 [contain-intrinsic-size:0_2.25rem]'
+  'min-h-[2.25rem] [contain-intrinsic-size:0_2.25rem]'
 const GROUP_HEADER_CLASS =
   'pointer-events-none flex h-6 items-center pl-3 pr-3 text-sm text-foreground-secondary'
 
@@ -131,9 +131,9 @@ function getStaticSections(): NavSection[] {
     {
       items: [
         {
-          name: m.chat_sidebar_new_chat(),
+          name: 'New Objective',
           href: CHAT_HREF,
-          icon: Link2,
+          icon: Target,
           exact: true,
         },
         {
@@ -173,6 +173,33 @@ function getActiveThreadId(pathname: string) {
   return segment
 }
 
+function formatThreadListTimestamp(updatedAt: number) {
+  const elapsedMs = Math.max(0, Date.now() - updatedAt)
+  const minute = 60_000
+  const hour = 60 * minute
+  const day = 24 * hour
+  const week = 7 * day
+  const month = 30 * day
+  const year = 365 * day
+
+  if (elapsedMs < hour) {
+    return `${Math.max(1, Math.floor(elapsedMs / minute))}m`
+  }
+  if (elapsedMs < day) {
+    return `${Math.floor(elapsedMs / hour)}h`
+  }
+  if (elapsedMs < week) {
+    return `${Math.floor(elapsedMs / day)}d`
+  }
+  if (elapsedMs < month) {
+    return `${Math.floor(elapsedMs / week)}w`
+  }
+  if (elapsedMs < year) {
+    return `${Math.floor(elapsedMs / month)}mo`
+  }
+  return `${Math.floor(elapsedMs / year)}y`
+}
+
 function buildThreadItem({
   thread,
   editingThreadId,
@@ -206,6 +233,16 @@ function buildThreadItem({
     status === 'pending' || status === 'generation' || status === undefined
   const showError = status === 'failed'
   const isEditing = editingThreadId === thread.threadId
+  const threadLabel = (
+    <span className="flex min-w-0 flex-1 items-center gap-2">
+      <span className="min-w-0 flex-1 truncate text-sm text-foreground-primary">
+        {currentTitle}
+      </span>
+      <span className="shrink-0 text-[11px] text-foreground-secondary">
+        {formatThreadListTimestamp(thread.updatedAt)}
+      </span>
+    </span>
+  )
 
   const trailing = showSpinner ? (
     <SidebarGroupTooltip
@@ -243,19 +280,19 @@ function buildThreadItem({
     href: `${CHAT_HREF}/${thread.threadId}`,
     trailing: isEditing ? undefined : trailing,
     disableLink: isEditing,
-    ...(isEditing && {
-      label: (
-        <ThreadRenameInput
-          threadId={thread.threadId}
-          currentTitle={currentTitle}
-          value={editingTitle}
-          onChange={setEditingTitle}
-          onSubmit={submitRenameThread}
-          onCancel={cancelEditingThread}
-          inputRef={editingInputRef}
-        />
-      ),
-    }),
+    label: isEditing ? (
+      <ThreadRenameInput
+        threadId={thread.threadId}
+        currentTitle={currentTitle}
+        value={editingTitle}
+        onChange={setEditingTitle}
+        onSubmit={submitRenameThread}
+        onCancel={cancelEditingThread}
+        inputRef={editingInputRef}
+      />
+    ) : (
+      threadLabel
+    ),
     contextMenuContent:
       isPersisted && !isEditing ? (
         <>
@@ -300,7 +337,7 @@ function buildThreadItem({
 
 function ThreadHistorySkeletonRow({ style }: { style: CSSProperties }) {
   return (
-    <div style={style} className="absolute left-0 top-0 w-full pr-3">
+    <div style={style} className="absolute left-0 top-0 w-full">
       <div className={THREAD_ROW_SHELL_CLASS}>
         <div
           aria-hidden

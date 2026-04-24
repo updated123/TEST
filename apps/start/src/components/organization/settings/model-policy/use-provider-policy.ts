@@ -7,6 +7,8 @@ import { evaluateModelAvailability } from '@/lib/shared/model-policy/policy-engi
 import { mutators, queries } from '@/integrations/zero'
 import type { ProviderPolicyUpdateAction, PolicyPayload } from './types'
 
+const OPENAI_PROVIDER_ID = 'openai'
+
 /**
  * Builds the page payload from the org policy row + static model catalog.
  * This keeps UI rendering deterministic while letting policy updates stream via Zero.
@@ -48,11 +50,13 @@ function buildPolicyPayload(input: {
 
   return {
     policy,
-    providers: [...AI_MODELS_BY_PROVIDER.keys()].map((providerId) => ({
+    providers: [...AI_MODELS_BY_PROVIDER.keys()]
+      .filter((providerId) => providerId === OPENAI_PROVIDER_ID)
+      .map((providerId) => ({
       id: providerId,
       disabled: policy.disabledProviderIds.includes(providerId),
-    })),
-    models: AI_CATALOG.map((model) => {
+      })),
+    models: AI_CATALOG.filter((model) => model.providerId === OPENAI_PROVIDER_ID).map((model) => {
       const decision = evaluateModelAvailability({
         model,
         policy: {

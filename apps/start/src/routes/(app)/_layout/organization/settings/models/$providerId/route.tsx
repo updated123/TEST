@@ -5,6 +5,8 @@ import { ContentPage } from '@/components/layout'
 import { useAppAuth } from '@/lib/frontend/auth/use-auth'
 import { m } from '@/paraglide/messages.js'
 
+const OPENAI_PROVIDER_ID = 'openai'
+
 /**
  * Organization settings: models for a single provider (in-depth view).
  * Path: /organization/settings/models/:providerId
@@ -19,6 +21,8 @@ function ProviderModelsRoutePage() {
   const { activeOrganizationId } = useAppAuth()
   const { providerId } = Route.useParams()
   const { payload, loading, error, updating, update } = useProviderPolicy()
+  const resolvedProviderId =
+    providerId === OPENAI_PROVIDER_ID ? providerId : OPENAI_PROVIDER_ID
 
   if (!activeOrganizationId) {
     return (
@@ -56,7 +60,7 @@ function ProviderModelsRoutePage() {
 
   return (
     <ProviderModelsPage
-      providerId={providerId}
+      providerId={resolvedProviderId}
       payload={payload}
       updating={updating}
       update={update}

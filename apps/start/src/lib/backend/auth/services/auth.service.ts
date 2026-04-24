@@ -40,6 +40,8 @@ import {
 } from '@/lib/backend/auth/services/auth-email.service'
 import type { Subscription as BetterAuthStripeSubscription } from '@better-auth/stripe'
 import {
+  markUserEmailVerifiedByEmailEffect,
+  readEmailVerificationStateByEmailEffect,
   readOrganizationMemberRoleEffect,
   reassignAnonymousAppDataEffect,
   runAuthSqlEffect,
@@ -220,11 +222,24 @@ function isSelfHostedEmailDeliveryPath(path: string): boolean {
 }
 
 const selfHostedAuthGuard = createAuthMiddleware(async (ctx) => {
+  const path = ctx.path ?? ''
+
+  if (isEmailVerificationOtpDisabled && path === '/sign-in/email') {
+    const email = readStringRecordValue(ctx.body, 'email')
+    if (email) {
+      const isVerified = await runAuthSqlEffect(
+        readEmailVerificationStateByEmailEffect(email),
+      )
+
+      if (isVerified === false) {
+        await runAuthSqlEffect(markUserEmailVerifiedByEmailEffect(email))
+      }
+    }
+  }
+
   if (!isSelfHosted) {
     return
   }
-
-  const path = ctx.path ?? ''
 
   if (isSelfHostedSocialPath(path)) {
     throw APIError.from('FORBIDDEN', {
@@ -426,6 +441,10 @@ export const auth = betterAuth({
     user: {
       create: {
         after: async (user) => {
+          if (isEmailVerificationOtpDisabled && !user.emailVerified) {
+            await runAuthSqlEffect(markUserEmailVerifiedByEmailEffect(user.email))
+          }
+
           if (
             !shouldProvisionDefaultOrganization({
               isAnonymous:

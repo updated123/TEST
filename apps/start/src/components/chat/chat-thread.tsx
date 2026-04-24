@@ -15,7 +15,6 @@ import { useChatMessageActions, useChatMessages } from './chat-context'
 import { ChatMessage } from './chat-message'
 import { usePinToLastUserMessage } from '@receipt/chat-scroll'
 import { ChatWelcomeScreen } from './chat-welcome-screen'
-import { setComposerDraft } from './composer-draft-store'
 import { ReasoningMotionIcon } from './message-parts/components/reasoning-motion-icon'
 import { useChatSearchReveal } from './use-chat-search-reveal'
 import { m } from '@/paraglide/messages.js'
@@ -351,10 +350,6 @@ export function ChatThread() {
   const showThinking =
     isStreaming && !hasVisibleAssistantContent(lastAssistantMessage)
 
-  const handleSuggestionClick = useCallback((prompt: string) => {
-    setComposerDraft(prompt)
-  }, [])
-
   const findScrollParent = useCallback((node: HTMLElement | null) => {
     let current: HTMLElement | null = node?.parentElement ?? null
     while (current) {
@@ -451,10 +446,7 @@ export function ChatThread() {
         <>
           <div className="relative z-10 flex h-full min-h-0 w-full flex-1 items-center justify-center px-4 py-9">
             <div className="mx-auto flex w-full max-w-2xl translate-y-10 items-center md:translate-y-12">
-              <ChatWelcomeScreen
-                onSuggestionClick={handleSuggestionClick}
-                disabled={isStreaming}
-              />
+              <ChatWelcomeScreen disabled={isStreaming} />
             </div>
           </div>
         </>

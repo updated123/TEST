@@ -28,9 +28,9 @@ describe('access-control', () => {
     ).toBe(false)
   })
 
-  it('allows llama models on the free tier', () => {
+  it('allows the OpenAI free-tier models on the free tier', () => {
     const access = getModelAccess({
-      modelId: 'meta/llama-4-scout',
+      modelId: 'openai/gpt-5-mini',
       context: {
         isAnonymous: true,
         planId: 'free',
@@ -42,7 +42,7 @@ describe('access-control', () => {
 
   it('keeps paid-only models visible but locked on the free tier', () => {
     const access = getModelAccess({
-      modelId: 'openai/gpt-5-mini',
+      modelId: 'openai/gpt-5.4',
       context: {
         isAnonymous: false,
         planId: 'free',

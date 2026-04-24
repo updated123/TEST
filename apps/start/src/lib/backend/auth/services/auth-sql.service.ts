@@ -12,6 +12,10 @@ type UserLocaleRow = {
   preferredLocale: string | null
 }
 
+type UserVerificationRow = {
+  emailVerified: boolean | null
+}
+
 /**
  * Shared Effect SQL entry point for auth-owned direct Postgres access.
  */
@@ -121,6 +125,59 @@ export const updateStoredLocaleValueEffect = Effect.fn(
         update "user"
         set "preferredLocale" = ${input.locale}
         where id = ${input.userId.trim()}
+      `
+    }),
+)
+
+export const readEmailVerificationStateByEmailEffect = Effect.fn(
+  'AuthSql.readEmailVerificationStateByEmail',
+)(
+  (
+    email: string,
+  ): Effect.Effect<boolean | null, unknown, PgClient.PgClient> =>
+    Effect.gen(function* () {
+      const normalizedEmail = email.trim().toLowerCase()
+      if (!normalizedEmail) {
+        return null
+      }
+
+      const sql = yield* PgClient.PgClient
+      const [row] = yield* sql<UserVerificationRow>`
+        select "emailVerified" as "emailVerified"
+        from "user"
+        where lower(email) = ${normalizedEmail}
+        limit 1
+      `
+
+      if (row == null || row.emailVerified == null) {
+        return null
+      }
+
+      return row.emailVerified
+    }),
+)
+
+export const markUserEmailVerifiedByEmailEffect = Effect.fn(
+  'AuthSql.markUserEmailVerifiedByEmail',
+)(
+  (email: string): Effect.Effect<void, unknown, PgClient.PgClient> =>
+    Effect.gen(function* () {
+      const normalizedEmail = email.trim().toLowerCase()
+      if (!normalizedEmail) {
+        return
+      }
+
+      const sql = yield* PgClient.PgClient
+
+      yield* sql`
+        update "user"
+        set "emailVerified" = true
+        where lower(email) = ${normalizedEmail}
+      `
+
+      yield* sql`
+        delete from verification
+        where lower(identifier) = ${normalizedEmail}
       `
     }),
 )

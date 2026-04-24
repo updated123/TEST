@@ -8,6 +8,7 @@ import { useSideNav } from '@/components/layout/main-nav'
 import { usePageSidebarVisibility } from '@/components/layout/page-sidebar-visibility-context'
 import { m } from '@/paraglide/messages.js'
 import { ChatInput } from './chat-input'
+import { ChatReceiptsDialog } from './chat-receipts-dialog'
 import { ChatThread } from './chat-thread'
 
 /**
@@ -52,7 +53,7 @@ export function ChatPageShell() {
   return (
     <div className="relative flex min-h-full flex-1 flex-col overflow-visible">
       <div className="pointer-events-none sticky top-0 z-30 h-0 overflow-visible px-2 pt-2 md:px-4 md:pt-3">
-        <div className="flex w-full items-center justify-start gap-2">
+        <div className="flex w-full items-center justify-between gap-2">
           <div className="pointer-events-auto">
             <Button
               type="button"
@@ -68,6 +69,9 @@ export function ChatPageShell() {
                 <PanelLeftOpen className="size-4" aria-hidden />
               )}
             </Button>
+          </div>
+          <div className="pointer-events-auto ml-auto">
+            <ChatReceiptsDialog />
           </div>
         </div>
       </div>
