@@ -25,4 +25,14 @@ describe("investigation answer shape hints", () => {
     expect(hints.some((hint) => hint.includes("numbered list"))).toBe(true);
     expect(hints.some((hint) => hint.includes("findings table"))).toBe(true);
   });
+
+  it("keeps evidence-producing command guidance in every investigation answer shape", () => {
+    const hints = inferInvestigationAnswerShapeHints({
+      objectivePrompt: "Analyze service behavior and explain confidence.",
+      taskPrompt: "Run evidence-producing commands and interpret the output.",
+      acceptanceCriteria: [],
+    });
+
+    expect(hints.some((hint) => hint.includes("scriptsRun"))).toBe(true);
+  });
 });

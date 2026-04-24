@@ -371,9 +371,9 @@ export const loadFactoryHelperContext = async (input: {
   return {
     runnerPath: path.join(resolvedProfileRoot, FACTORY_HELPER_RUNNER_RELATIVE_PATH),
     guidance: [
-      "Run a matching checked-in helper first. If it answers the question, produce your result immediately.",
-      "If no helper matches, run the equivalent raw CLI commands directly. Do not build a new helper just to answer a one-off question.",
-      "Only create or extend a checked-in helper when the task prompt explicitly requests reusable tooling or the same query pattern has been asked before.",
+      "Run a matching checked-in helper first. If it answers the question, interpret the output and produce your result immediately.",
+      "If no helper matches and the analysis needs joins, grouping, counting, normalization, pagination, retries, redaction, or correlation, extend or create a checked-in helper before answering.",
+      "Use raw CLI commands directly only for simple reads where the command output itself is already the evidence; for sophisticated analysis, code the bounded analysis, run it, preserve artifacts, then interpret it.",
       "For live cloud/account/runtime questions, rerun the matching helper and treat stored helper metadata as a starting point, not as fresh evidence.",
       "Helper manifests list required args, required context, and example invocations so the current packet can expose what each helper needs before you decide whether to use it.",
     ],
@@ -392,15 +392,15 @@ export const renderFactoryHelperPromptSection = (
     "",
     "### Escalation order (follow strictly)",
     "1. Run a selected helper below if one matches. A single helper run that answers the question is the ideal outcome.",
-    "2. If no helper matches, check whether an existing helper can be extended with a small RESOURCE_SPECS addition (a few lines). Extend it, run it, and answer.",
-    "3. If extending is not viable, run the equivalent raw CLI commands directly (e.g. `aws ecs list-clusters`, `kubectl get pods`). Answer from the CLI output.",
-    "4. Only create a new helper from scratch when the task prompt explicitly asks for reusable tooling.",
-    "5. Never spend more than 2 tool calls deciding which path to take. Pick one and execute.",
+    "2. If no helper matches but an existing helper can be extended for the needed resource or analysis shape, extend it, run it, and answer.",
+    "3. If the question requires non-trivial analysis (grouping, counts, joins, time windows, pattern extraction, correlation, retries, pagination, or redaction), create a small checked-in helper and run it instead of doing manual eyeballing.",
+    "4. Use equivalent raw CLI commands directly only when they answer a simple lookup without further computation.",
+    "5. Never spend more than 2 tool calls deciding which path to take. Pick the smallest reproducible evidence path, execute it, and interpret the output.",
   ];
   if (context.selectedHelpers.length === 0) {
     lines.push("");
     lines.push("No checked-in helper matched this task. Follow steps 2-4 above.");
-    lines.push("Do not invent a runtime-local `.receipt/factory/*.sh` script.");
+    lines.push("Do not invent a runtime-local `.receipt/factory/*.sh` script; create reusable helper code when analysis logic is needed.");
   } else {
     lines.push("");
     lines.push("Selected helpers for this scope:");
@@ -413,7 +413,7 @@ export const renderFactoryHelperPromptSection = (
       lines.push(...helper.examples.slice(0, 2).map((item) =>
         `  example: python3 ${context.runnerPath} run --provider ${helper.provider} --json ${helper.id} -- ${item}`));
     }
-    lines.push("- Stop once one or two helper runs produce enough evidence to answer. Record commands in report.scriptsRun.");
+    lines.push("- Stop once one or two helper runs produce enough evidence to answer. Record commands in report.scriptsRun and explain what the machine-readable output means.");
   }
   lines.push("");
   return lines;

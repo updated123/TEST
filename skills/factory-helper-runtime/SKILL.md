@@ -53,8 +53,9 @@ Result fields:
 - Prefer a checked-in helper over a new `.receipt/factory/*.sh` script.
 - If the context summary or mounted evidence already answers the question, stop instead of rerunning helper discovery.
 - If no helper matches closely enough and repo edits are allowed, author or extend a checked-in helper under `skills/factory-helper-runtime/catalog/` instead of stopping at a no-helper report.
+- Create or extend helper code whenever the investigation needs non-trivial counting, grouping, joins, pagination, retry handling, redaction, time-windowing, pattern extraction, or correlation. Raw CLI is appropriate only for simple lookups whose output directly answers the question.
 - If repo edits are out of scope for the current run, return the missing helper name and route the work back to a repo-writing Factory task. Do not invent a task-local `.receipt/factory/*.sh` script.
 - Keep helper runs Unix-style: explicit CLI args in, structured JSON out.
-- Record helper runner invocations in `report.scriptsRun`.
+- Record helper runner invocations in `report.scriptsRun`, preserve generated artifacts, and interpret the machine-readable output in the final answer.
 - Do not persist raw secrets, tokens, keys, or passwords in helper output, artifacts, or summaries.
 - Keep helpers generic. Do not hard-code customer-specific names or account assumptions into the catalog.
