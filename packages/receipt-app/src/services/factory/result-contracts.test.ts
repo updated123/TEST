@@ -28,6 +28,7 @@ describe("investigation semantic result normalization", () => {
     const result = normalizeInvestigationSemanticResult({
       status: "answered",
       conclusion: "The top-level package name in package.json is receipt.",
+      answer: "Package name: receipt.",
       findings: [{
         title: "Package name",
         summary: "package.json reports receipt.",
@@ -39,6 +40,7 @@ describe("investigation semantic result normalization", () => {
     });
 
     expect(result?.findings[0]?.summary).toBe("package.json reports receipt.");
+    expect(result?.answer).toBe("Package name: receipt.");
   });
 
   it("preserves exact script and evidence commands", () => {

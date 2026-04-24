@@ -1,6 +1,7 @@
 import type { SqliteQueue, QueueJob } from "../adapters/sqlite-queue";
 import type { FactoryObjectiveInput, FactoryService } from "../services/factory-service";
 import { factoryChatCodexArtifactPaths, readTextTail } from "../services/factory-codex-artifacts";
+import { buildFactoryContinuationPrompt } from "../services/factory/objective-continuation";
 import { summarizeFactoryObjective } from "../views/factory/objective-presenters";
 import { buildFactoryQueueJobSnapshot } from "../views/factory/job-presenters";
 import {
@@ -456,9 +457,14 @@ const createFactoryDispatchTool = (input: {
         if (!followUpPrompt) {
           throw new Error("factory.dispatch react on a completed objective requires note or prompt to create a follow-up objective");
         }
+        const continuationPrompt = buildFactoryContinuationPrompt({
+          originalTitle: currentObjective.title,
+          originalPrompt: currentObjective.prompt,
+          followUpPrompt,
+        });
         detail = await input.factoryService.createObjective({
           title: normalized.title ?? deriveObjectiveTitle(followUpPrompt),
-          prompt: followUpPrompt,
+          prompt: continuationPrompt,
           baseHash: normalized.baseHash,
           objectiveMode: normalized.objectiveMode ?? currentObjective.objectiveMode,
           severity: normalized.severity ?? currentObjective.severity,

@@ -219,6 +219,14 @@ export const capabilityInput = {
     types: optionalStringListInput,
     limit: z.number().finite().optional(),
   }).passthrough(),
+  factoryIntervene: z.object({
+    objectiveId: z.string().optional(),
+    jobId: z.string().optional(),
+    action: z.enum(["steer", "follow_up", "follow-up", "followup", "abort", "react"]).optional(),
+    message: z.string().optional(),
+    note: z.string().optional(),
+    reason: z.string().optional(),
+  }).passthrough(),
 } as const;
 
 const capabilityAliases = new Map<string, string>([
@@ -257,6 +265,7 @@ export const capabilityDescriptions = {
   "factory.status": '{"objectiveId"?: string, "waitForChangeMs"?: number} — Inspect objective status, active jobs, recent receipts, and task/integration worktrees. With waitForChangeMs, block briefly until the objective changes.',
   "factory.output": '{"objectiveId"?: string, "focusKind"?: "task"|"job", "focusId"?: string, "taskId"?: string, "jobId"?: string, "waitForChangeMs"?: number} — Inspect live output and log tails for an objective task or job.',
   "factory.receipts": '{"objectiveId"?: string, "taskId"?: string, "candidateId"?: string, "types"?: string[], "limit"?: number} — Inspect a bounded objective-scoped receipt slice for the current project.',
+  "factory.intervene": '{"objectiveId"?: string, "jobId"?: string, "action": "steer"|"follow_up"|"abort"|"react", "message"?: string, "note"?: string, "reason"?: string} — Act as the chat supervisor for a tracked objective. Steer/follow-up/abort the active child job, or react the objective when no child is active so Receipt can resume or create a follow-up objective with preserved context.',
 } as const;
 
 export const capabilityDefinition = <Schema extends ZodTypeAny>(

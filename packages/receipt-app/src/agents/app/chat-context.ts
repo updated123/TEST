@@ -128,6 +128,21 @@ const isTerminalRunStatus = (status: AppChatContextRun["status"] | undefined): b
 const isTerminalObjectiveStatus = (status: string): boolean =>
   status === "blocked" || status === "completed" || status === "failed" || status === "canceled";
 
+const objectiveStatusLabel = (status: string): string => {
+  switch (status) {
+    case "blocked":
+      return "blocked";
+    case "completed":
+      return "complete";
+    case "failed":
+      return "failed";
+    case "canceled":
+      return "canceled";
+    default:
+      return "active";
+  }
+};
+
 const isObjectiveHandoffRunId = (runId: string | undefined): boolean =>
   Boolean(runId?.startsWith("run_objective_handoff_"));
 
@@ -484,6 +499,18 @@ const activityStepForReceipt = (
         jobId: receipt.body.nextJobId,
       };
     }
+    case "thread.bound":
+      return {
+        id: receipt.hash,
+        kind: "progress",
+        label: receipt.body.created ? "Factory Created" : "Factory Linked",
+        summary: receipt.body.created
+          ? `Created Factory objective ${clampActivityText(receipt.body.objectiveId, 80)}.`
+          : `Tracking Factory objective ${clampActivityText(receipt.body.objectiveId, 80)}.`,
+        state: "running",
+        ts: receipt.ts,
+        runId,
+      };
     case "agent.delegated":
       return {
         id: receipt.hash,
@@ -516,7 +543,7 @@ const activityStepForReceipt = (
         kind: "progress",
         label: "Objective",
         summary: isTerminalObjectiveStatus(receipt.body.status)
-          ? "Objective report is ready."
+          ? `Factory objective ${objectiveStatusLabel(receipt.body.status)}: ${clampActivityText(receipt.body.summary || receipt.body.title).replace(/[.?!]+$/g, "")}.`
           : clampActivityText(receipt.body.summary || receipt.body.title),
         state: isTerminalObjectiveStatus(receipt.body.status) ? "completed" : "running",
         ts: receipt.ts,

@@ -70,7 +70,8 @@ export const FACTORY_CHAT_DEFAULT_CONFIG: FactoryChatRunConfig = {
   ...AGENT_DEFAULT_CONFIG,
   maxIterations: 8,
   maxToolOutputChars: 6_000,
-  memoryScope: "repos/factory/profiles/generalist",
+  // Sentinel value: the actual repo/profile scope is resolved from repoRoot at run time.
+  memoryScope: "factory-chat:auto",
 };
 
 export type FactoryChatRunInput = Omit<AgentRunInput, "config" | "prompts" | "llmStructured"> & {
@@ -148,6 +149,9 @@ const FACTORY_CHAT_LOOP_TEMPLATE = [
   "- Before `react`, `promote`, `cancel`, or duplicate dispatch, ground the decision in the current situation, receipts, or live output.",
   "- Use profile handoff only when another Receipt profile should own the next tracked step. Keep the main chat responsible for the final answer.",
   "- When child work is already active, prefer `codex.status`, `factory.status`, or `factory.output` with `waitForChangeMs` so you wait for real progress instead of tight polling.",
+  "- Treat the chat agent as the objective supervisor: watch long-running objectives through `factory.status`, `factory.output`, and `factory.receipts`; intervene only after grounding the decision in current state.",
+  "- Use `factory.intervene` to steer or follow up an active child job when logs/receipts show drift, missing acceptance shape, stale execution, or an important context correction.",
+  "- If no active child job exists but the objective is blocked, failed, canceled, or terminal and useful context is present, use `factory.intervene` with `action:\"react\"` or `factory.dispatch` with `action:\"react\"` so Receipt resumes or creates a follow-up objective with the appropriate profile/context.",
   "- When `factory.output` reports `active: true`, treat log-tail command failures as provisional telemetry. Do not conclude the work failed until the task, job, or objective itself reaches a terminal failed/blocked state or receipts record that outcome.",
   "- If `factory.output` already resolved one active child, keep that same focus and add `waitForChangeMs` before switching tools. Use `factory.receipts` for reconciled history or terminal explanations, not as a substitute for live waiting.",
   "- Once a child has produced a concrete artifact, result JSON, or terminal summary that answers the question, inspect that evidence and finalize instead of issuing more wait loops.",
@@ -155,7 +159,7 @@ const FACTORY_CHAT_LOOP_TEMPLATE = [
   "- When `factory.output` returns `handoffPhase: \"synthesizing\"`, do not steer the child. The controller has already moved the task into its bounded synthesis phase; wait for that pass or inspect its latest output.",
   "- Never tell the user to `cat` a file path, reference an artifact path, or say 'the worker found X at path Y'. When `evidenceContents` is available, absorb the data and answer the user's question directly as the profile would.",
   "- The `evidenceContents` field is raw material for you, not a final answer. Restructure, summarize, or expand it based on what the user asked and how the profile speaks.",
-  "- Do not try to steer an in-flight child. If the current attempt is wrong, inspect it, abort it, and react the objective with a clearer note.",
+  "- Do not steer blindly. If the current attempt is wrong, inspect it first, then use `factory.intervene` for a bounded steer/follow-up/abort or react the objective with a clearer note.",
   "- If investigation reports disagree or reconciliation is pending, do not finalize yet. Inspect status/receipts and wait for the objective to align or block.",
   "- Match tool input keys exactly to the documented schema.",
   "- For `factory.dispatch`, use only `action`, `objectiveId`, `prompt`, `note`, `title`, `objectiveMode`, `severity`, `checks`, `channel`, and `reason`.",

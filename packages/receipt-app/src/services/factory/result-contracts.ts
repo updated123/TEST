@@ -289,9 +289,14 @@ export const FACTORY_INVESTIGATION_TASK_RESULT_SCHEMA = {
   properties: {
     status: { type: "string", enum: ["answered", "partial", "blocked"] },
     conclusion: { type: "string" },
+    answer: { type: ["string", "null"] },
     findings: {
       type: "array",
       items: FACTORY_INVESTIGATION_FINDING_SCHEMA,
+    },
+    scriptsRun: {
+      type: ["array", "null"],
+      items: FACTORY_TASK_SCRIPT_RUN_SCHEMA,
     },
     uncertainties: {
       type: "array",
@@ -299,7 +304,7 @@ export const FACTORY_INVESTIGATION_TASK_RESULT_SCHEMA = {
     },
     nextAction: FACTORY_TASK_RESULT_SCHEMA.properties.nextAction,
   },
-  required: ["status", "conclusion", "findings", "uncertainties", "nextAction"],
+  required: ["status", "conclusion", "answer", "findings", "scriptsRun", "uncertainties", "nextAction"],
   additionalProperties: false,
 } as const;
 
@@ -313,6 +318,7 @@ export type FactoryInvestigationSemanticFinding = {
 export type FactoryInvestigationSemanticResult = {
   readonly status: "answered" | "partial" | "blocked";
   readonly conclusion: string;
+  readonly answer?: string;
   readonly findings: ReadonlyArray<FactoryInvestigationSemanticFinding>;
   readonly uncertainties: ReadonlyArray<string>;
   readonly nextAction?: string;
@@ -595,6 +601,9 @@ export const normalizeInvestigationSemanticResult = (
   return {
     status,
     conclusion,
+    ...(trimmedString(typeof record.answer === "string" ? record.answer : undefined)
+      ? { answer: trimmedString(typeof record.answer === "string" ? record.answer : undefined) }
+      : {}),
     findings,
     uncertainties,
     ...(trimmedString(typeof record.nextAction === "string" ? record.nextAction : undefined)

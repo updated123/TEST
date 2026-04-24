@@ -833,8 +833,19 @@ export const resolveObjectiveChatBinding = async (
     ORDER BY updated_at DESC
     LIMIT 1
   `).get(objectiveId, profileId) as { readonly chatId?: string; readonly profileId?: string } | undefined);
-  const chatId = row?.chatId?.trim();
-  return chatId ? { chatId, profileId } : undefined;
+  const fallbackRow = row?.chatId
+    ? undefined
+    : db.read(() => db.sqlite.query(`
+      SELECT chat_id AS chatId, profile_id AS profileId
+      FROM chat_context_projection
+      WHERE bound_objective_id = ?
+      ORDER BY updated_at DESC
+      LIMIT 1
+    `).get(objectiveId) as { readonly chatId?: string; readonly profileId?: string } | undefined);
+  const resolved = row?.chatId ? row : fallbackRow;
+  const chatId = resolved?.chatId?.trim();
+  const resolvedProfileId = resolved?.profileId?.trim() || profileId;
+  return chatId ? { chatId, profileId: resolvedProfileId } : undefined;
 };
 
 export const readChatContextProjection = (

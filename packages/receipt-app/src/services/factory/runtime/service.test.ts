@@ -156,3 +156,52 @@ describe("FactoryService investigation synthesis", () => {
     expect(handoff.renderedBody?.startsWith("Summary\nBest top-10 audit.")).toBe(true);
   });
 });
+
+describe("FactoryService monitor recovery", () => {
+  it("recovers a child-exit task from persisted last-message output", async () => {
+    const service = Object.create(FactoryService.prototype) as FactoryService & {
+      recoverPersistedStaleTaskResult(job: unknown): Promise<boolean>;
+      queue: {
+        getJob(jobId: string): Promise<unknown>;
+      };
+    };
+    const codexJob = {
+      id: "job_codex",
+      status: "running",
+      payload: {
+        kind: "factory.task.run",
+        objectiveId: "objective_test",
+      },
+      result: {
+        interruptionKind: "child_exit",
+      },
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    service.queue = {
+      getJob: async (jobId: string) => jobId === "job_codex" ? codexJob : undefined,
+    };
+    service.recoverPersistedStaleTaskResult = async (job: unknown) => job === codexJob;
+
+    const result = await service.runMonitorJob({
+      kind: "factory.task.monitor",
+      objectiveId: "objective_test",
+      taskId: "task_01",
+      candidateId: "task_01_candidate_01",
+      codexJobId: "job_codex",
+      stdoutPath: "/tmp/missing.stdout",
+      stderrPath: "/tmp/missing.stderr",
+      taskPrompt: "Investigate routes",
+      splitDepth: 0,
+      objectiveMode: "investigation",
+      severity: 1,
+      evidenceDir: "/tmp/missing-evidence",
+    }, {
+      shouldAbort: async () => false,
+      sleep: async () => undefined,
+    });
+
+    expect(result.status).toBe("recovered_task_result");
+    expect(result.interruptionKind).toBe("child_exit");
+  });
+});

@@ -7,6 +7,7 @@ import {
   codexStatusCapability,
   createCapabilitySpec,
   factoryDispatchCapability,
+  factoryInterveneCapability,
   factoryOutputCapability,
   factoryReceiptsCapability,
   factoryStatusCapability,
@@ -18,6 +19,7 @@ import {
 import type { SqliteQueue } from "../../../adapters/sqlite-queue";
 import type { MemoryTools } from "../../../adapters/memory-tools";
 import type { FactoryService, FactoryObjectiveInput } from "../../../services/factory-service";
+import { buildFactoryContinuationPrompt } from "../../../services/factory/objective-continuation";
 import { factoryDirectSidecarsAllowed } from "../../../modules/factory";
 import {
   factoryChatStream,
@@ -78,6 +80,8 @@ const latestObjectiveByStream = new Map<string, string>();
 
 const GENERIC_OBJECTIVE_RECONCILE_SUMMARY = "Controller is reconciling the objective handoff before the next pass.";
 
+type FactoryInterventionAction = "steer" | "follow_up" | "abort" | "react";
+
 const renderFactoryDispatchFinalText = (summary: ReturnType<typeof summarizeFactoryObjective>): string => {
   const statusLine = `Status: ${summary.status}${summary.phase && summary.phase !== summary.status ? ` · phase ${summary.phase}` : ""}.`;
   const usefulSummary = summary.summary && summary.summary !== GENERIC_OBJECTIVE_RECONCILE_SUMMARY
@@ -116,6 +120,64 @@ const resolveDispatchCreateMode = (
   normalized.objectiveMode
   ?? currentObjective?.objectiveMode
   ?? input.profile.objectivePolicy.defaultObjectiveMode;
+
+const normalizePathKey = (value: string): string =>
+  value.replace(/\\/g, "/").replace(/\/+$/, "");
+
+const isExternalTargetRepo = (input: FactoryChatToolsInput): boolean => {
+  const repoRoot = normalizePathKey(input.repoRoot);
+  const profileRoot = normalizePathKey(input.profileRoot);
+  return Boolean(repoRoot && profileRoot && !profileRoot.startsWith(`${repoRoot}/`));
+};
+
+const looksLikeSoftwareRepoWork = (prompt: string): boolean =>
+  /\b(repo|codebase|route|routes|endpoint|endpoints|handler|controller|middleware|auth|authentication|api|service|package|module|test|go|node|python|typescript|schema|database)\b/i.test(prompt);
+
+const resolveObjectiveCreateProfile = async (
+  input: FactoryChatToolsInput,
+  prompt: string,
+): Promise<FactoryChatResolvedProfile> => {
+  if (
+    input.profile.root.id !== "generalist"
+    || !isExternalTargetRepo(input)
+    || !looksLikeSoftwareRepoWork(prompt)
+  ) {
+    return input.profile;
+  }
+  try {
+    return await resolveFactoryChatProfile({
+      repoRoot: input.repoRoot,
+      profileRoot: input.profileRoot,
+      requestedId: "software",
+    });
+  } catch {
+    return input.profile;
+  }
+};
+
+const normalizeFactoryInterventionAction = (value: unknown): FactoryInterventionAction | undefined => {
+  const normalized = typeof value === "string" ? value.trim().toLowerCase().replace(/-/g, "_") : "";
+  if (normalized === "followup") return "follow_up";
+  if (normalized === "steer" || normalized === "follow_up" || normalized === "abort" || normalized === "react") {
+    return normalized;
+  }
+  return undefined;
+};
+
+const resolveObjectiveInterventionJob = async (
+  input: FactoryChatToolsInput,
+  objectiveId: string,
+  jobId?: string,
+) => {
+  if (jobId) {
+    const explicit = await input.queue.getJob(jobId);
+    if (!explicit) throw new Error(`job ${jobId} not found`);
+    if (isTerminalObjectiveStatus(explicit.status)) throw new Error(`job ${jobId} is already ${explicit.status}`);
+    return explicit;
+  }
+  const debug = await input.factoryService.getObjectiveDebug(objectiveId);
+  return debug.activeJobs.find((job) => isActiveJobStatus(job.status)) ?? debug.activeJobs[0];
+};
 
 const renderProfileHandoffProblem = (input: {
   readonly fromProfileId: string;
@@ -467,8 +529,10 @@ const createFactoryDispatchTool = (input: FactoryChatToolsInput): AgentToolExecu
       assertFactoryProfileDispatchActionAllowed(factoryChatResolvedProfileActionSubject(input.profile), action);
       const prompt = normalized.prompt;
       if (!prompt) throw new Error("factory.dispatch create requires prompt");
+      const createProfile = await resolveObjectiveCreateProfile(input, prompt);
       const objectiveMode = resolveDispatchCreateMode(input, normalized, currentObjective);
       assertFactoryProfileCreateModeAllowed(factoryChatResolvedProfileActionSubject(input.profile), objectiveMode);
+      assertFactoryProfileCreateModeAllowed(factoryChatResolvedProfileActionSubject(createProfile), objectiveMode);
       const payload: FactoryObjectiveInput = {
         objectiveId: requestedObjectiveId,
         title: normalized.title ?? deriveObjectiveTitle(prompt),
@@ -478,7 +542,7 @@ const createFactoryDispatchTool = (input: FactoryChatToolsInput): AgentToolExecu
         severity: normalized.severity ?? currentObjective?.severity,
         checks: normalized.checks,
         channel: normalized.channel,
-        profileId: input.profile.root.id,
+        profileId: createProfile.root.id,
       };
       detail = await input.factoryService.createObjective(payload);
       bindingReason = "dispatch_create";
@@ -491,17 +555,24 @@ const createFactoryDispatchTool = (input: FactoryChatToolsInput): AgentToolExecu
           throw new Error("factory.dispatch react on a completed objective requires note or prompt to create a follow-up objective");
         }
         assertFactoryProfileDispatchActionAllowed(factoryChatResolvedProfileActionSubject(input.profile), "create");
+        const createProfile = await resolveObjectiveCreateProfile(input, followUpPrompt);
         const objectiveMode = resolveDispatchCreateMode(input, normalized, currentObjective);
         assertFactoryProfileCreateModeAllowed(factoryChatResolvedProfileActionSubject(input.profile), objectiveMode);
+        assertFactoryProfileCreateModeAllowed(factoryChatResolvedProfileActionSubject(createProfile), objectiveMode);
+        const continuationPrompt = buildFactoryContinuationPrompt({
+          originalTitle: currentObjective.title,
+          originalPrompt: currentObjective.prompt,
+          followUpPrompt,
+        });
         detail = await input.factoryService.createObjective({
           title: normalized.title ?? deriveObjectiveTitle(followUpPrompt),
-          prompt: followUpPrompt,
+          prompt: continuationPrompt,
           baseHash: normalized.baseHash,
           objectiveMode,
           severity: normalized.severity ?? currentObjective.severity,
           checks: normalized.checks,
           channel: normalized.channel,
-          profileId: input.profile.root.id,
+          profileId: createProfile.root.id,
         });
         action = "create";
         bindingReason = "dispatch_create";
@@ -834,6 +905,87 @@ const createFactoryReceiptsTool = (input: FactoryChatToolsInput): AgentToolExecu
     };
   };
 
+const createFactoryInterveneTool = (input: FactoryChatToolsInput): AgentToolExecutor =>
+  async (toolInput) => {
+    const objectiveId = asString(toolInput.objectiveId) ?? input.getCurrentObjectiveId();
+    if (!objectiveId) throw new Error("factory.intervene requires objectiveId");
+    const action = normalizeFactoryInterventionAction(asString(toolInput.action));
+    if (!action) throw new Error("factory.intervene requires action steer, follow_up, abort, or react");
+    const message = asString(toolInput.message) ?? asString(toolInput.note);
+    const reason = asString(toolInput.reason);
+
+    if (action === "react") {
+      const detail = await input.factoryService.reactObjectiveWithNote(objectiveId, message ?? reason);
+      const summary = summarizeFactoryObjective(detail);
+      input.setCurrentObjectiveId(detail.objectiveId);
+      return {
+        output: JSON.stringify({
+          worker: "factory",
+          action,
+          objectiveId: detail.objectiveId,
+          ...summary,
+          intervention: "objective_react",
+        }, null, 2),
+        summary: `reacted objective ${detail.objectiveId}: ${summary.status}`,
+        events: [{
+          type: "thread.bound",
+          runId: input.runId,
+          agentId: "orchestrator",
+          objectiveId: detail.objectiveId,
+          ...(input.chatId ? { chatId: input.chatId } : {}),
+          reason: detail.objectiveId === objectiveId ? "dispatch_update" : "dispatch_create",
+          created: detail.objectiveId !== objectiveId,
+        }],
+      };
+    }
+
+    const job = await resolveObjectiveInterventionJob(input, objectiveId, asString(toolInput.jobId));
+    if (!job) {
+      if (action === "abort") throw new Error(`no active job found for ${objectiveId}`);
+      if (!message) throw new Error(`no active job found for ${objectiveId}; provide message to react the objective instead`);
+      const detail = await input.factoryService.reactObjectiveWithNote(objectiveId, message);
+      const summary = summarizeFactoryObjective(detail);
+      input.setCurrentObjectiveId(detail.objectiveId);
+      return {
+        output: JSON.stringify({
+          worker: "factory",
+          action,
+          objectiveId: detail.objectiveId,
+          ...summary,
+          intervention: "objective_react_no_active_job",
+        }, null, 2),
+        summary: `no active job; reacted objective ${detail.objectiveId}: ${summary.status}`,
+        events: [{
+          type: "thread.bound",
+          runId: input.runId,
+          agentId: "orchestrator",
+          objectiveId: detail.objectiveId,
+          ...(input.chatId ? { chatId: input.chatId } : {}),
+          reason: detail.objectiveId === objectiveId ? "dispatch_update" : "dispatch_create",
+          created: detail.objectiveId !== objectiveId,
+        }],
+      };
+    }
+
+    const queued = action === "abort"
+      ? await input.factoryService.queueJobAbort(job.id, reason ?? "abort requested by chat supervisor", "factory.chat")
+      : action === "steer"
+        ? await input.factoryService.queueJobSteer(job.id, message ?? "", "factory.chat")
+        : await input.factoryService.queueJobFollowUp(job.id, message ?? "", "factory.chat");
+    return {
+      output: JSON.stringify({
+        worker: "factory",
+        action,
+        objectiveId,
+        jobId: queued.job.id,
+        commandId: queued.command.id,
+        status: "queued",
+        intervention: "job_command",
+      }, null, 2),
+      summary: `${action} queued for ${queued.job.id}`,
+    };
+  };
+
 const createRepoStatusToolFactory = (repoRoot: string): AgentToolExecutor => createRepoStatusTool(repoRoot);
 
 const directSidecarToolsAvailable = (_input: FactoryChatToolsInput): boolean =>
@@ -864,11 +1016,17 @@ export const createFactoryChatCapabilities = (input: FactoryChatToolsInput): Age
     createCapabilitySpec(factoryStatusCapability, createFactoryStatusTool(input)),
     createCapabilitySpec(factoryOutputCapability, createFactoryOutputTool(input)),
     createCapabilitySpec(factoryReceiptsCapability, createFactoryReceiptsTool(input)),
+    createCapabilitySpec(factoryInterveneCapability, createFactoryInterveneTool(input)),
   ];
 };
 
 export const __factoryChatToolsInternals = {
   directSidecarToolsAvailable,
+  isExternalTargetRepo,
+  looksLikeSoftwareRepoWork,
+  normalizeFactoryInterventionAction,
+  resolveObjectiveCreateProfile,
+  resolveObjectiveInterventionJob,
   renderFactoryDispatchFinalText,
   renderProfileHandoffFinalText,
 };

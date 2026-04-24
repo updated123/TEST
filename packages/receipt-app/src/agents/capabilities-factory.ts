@@ -28,6 +28,12 @@ export const factoryReceiptsCapability = capabilityDefinition({
   inputSchema: capabilityInput.factoryReceipts,
 });
 
+export const factoryInterveneCapability = capabilityDefinition({
+  id: "factory.intervene",
+  description: capabilityDescriptions["factory.intervene"],
+  inputSchema: capabilityInput.factoryIntervene,
+});
+
 export const profileHandoffCapability = capabilityDefinition({
   id: "profile.handoff",
   description: capabilityDescriptions["profile.handoff"],

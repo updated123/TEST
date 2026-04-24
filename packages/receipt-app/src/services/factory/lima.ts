@@ -10,6 +10,7 @@ import type {
   CodexRunInput,
   CodexRunResult,
 } from "../../adapters/codex-executor";
+import { progressFromCodexJsonEvent } from "../../adapters/codex-executor";
 import type {
   FactoryCheckResult,
   FactoryComputerLeaseRecord,
@@ -18,6 +19,7 @@ import {
   FactoryComputerAcquireError,
   FactoryComputerCapabilityError,
   FactoryComputerExecutionUnavailableError,
+  FactoryComputerSyncError,
   type FactoryAuthProjection,
   type FactoryAuthProjector,
   type FactoryComputerBackend,
@@ -26,9 +28,22 @@ import {
   type FactoryComputerExecResult,
   type FactoryComputerLease,
   type FactoryComputerLeaseHandle,
+  type FactoryWorkspaceIdentity,
   type FactoryWorkspaceTransport,
 } from "./computer";
 import type { FactoryExecutionBackend } from "./execution-backend";
+import {
+  REMOTE_WORKSPACE_MARKER_RELATIVE_PATH,
+  applyRemotePatchToLocalWorkspace,
+  buildRemotePatchEnvelope,
+  buildRemoteWorkspaceMarker,
+  parseRemoteWorkspaceMarker,
+  remoteWorkspaceMarkerMatches,
+} from "./workspace-reconciliation";
+import {
+  emitFactoryJobProgress,
+  factoryProgressFromCodexUpdate,
+} from "./live-progress";
 
 const execFileAsync = promisify(execFile);
 
@@ -170,6 +185,11 @@ const redactSensitiveCommand = (command: string): string => {
 
 const maybeString = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  Boolean(value) && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
 
 const isMissingExecutableMessage = (message: string): boolean =>
   message.includes("ENOENT") || message.includes("Executable not found");
@@ -446,32 +466,6 @@ const createWorkspaceTar = async (
   }
 };
 
-const removeWorkspaceContents = async (workspacePath: string): Promise<void> => {
-  const preservedTopLevelEntries = new Set([".git", ".receipt", "node_modules"]);
-  const entries = await fs.readdir(workspacePath, { withFileTypes: true }).catch(() => []);
-  await Promise.all(entries
-    .filter((entry) => !preservedTopLevelEntries.has(entry.name))
-    .map((entry) => fs.rm(path.join(workspacePath, entry.name), { recursive: true, force: true })));
-};
-
-const extractWorkspaceTar = async (
-  tarPath: string,
-  workspacePath: string,
-): Promise<void> => {
-  await fs.mkdir(workspacePath, { recursive: true });
-  await removeWorkspaceContents(workspacePath);
-  await execFileAsync("tar", [
-    "-xf",
-    tarPath,
-    "-C",
-    workspacePath,
-  ], {
-    env: { ...process.env, COPYFILE_DISABLE: "1" },
-    encoding: "utf-8",
-    maxBuffer: 32 * 1024 * 1024,
-  });
-};
-
 const ensurePathWithinWorkspace = (
   workspacePath: string,
   targetPath: string | undefined,
@@ -498,6 +492,52 @@ const localToRemotePath = (
     remoteWorkspacePath,
     relative.split(path.sep).join(path.posix.sep),
   );
+};
+
+const workspaceIdForLocalPath = (localWorkspacePath: string): string =>
+  path.basename(path.resolve(localWorkspacePath));
+
+const readLocalWorkspaceHead = async (localWorkspacePath: string): Promise<string | undefined> => {
+  try {
+    const { stdout } = await execFileAsync("git", [
+      "-C",
+      localWorkspacePath,
+      "rev-parse",
+      "HEAD",
+    ], {
+      encoding: "utf-8",
+      maxBuffer: 1024 * 1024,
+    });
+    return maybeString(stdout);
+  } catch {
+    return undefined;
+  }
+};
+
+const workspaceIdentityForCodexInput = async (
+  input: CodexRunInput,
+  fallbackObjectiveId: string,
+): Promise<FactoryWorkspaceIdentity> => {
+  const baseCommit = await readLocalWorkspaceHead(input.workspacePath);
+  return {
+    workspaceId: workspaceIdForLocalPath(input.workspacePath),
+    objectiveId: input.objectiveId ?? fallbackObjectiveId,
+    ...(input.taskId ? { taskId: input.taskId } : {}),
+    ...(input.candidateId ? { candidateId: input.candidateId } : {}),
+    ...(baseCommit ? { baseCommit } : {}),
+  };
+};
+
+const workspaceIdentityForPath = async (
+  localWorkspacePath: string,
+  fallbackObjectiveId: string,
+): Promise<FactoryWorkspaceIdentity> => {
+  const baseCommit = await readLocalWorkspaceHead(localWorkspacePath);
+  return {
+    workspaceId: workspaceIdForLocalPath(localWorkspacePath),
+    objectiveId: fallbackObjectiveId,
+    ...(baseCommit ? { baseCommit } : {}),
+  };
 };
 
 const clipTail = (value: string, maxChars = 800): string =>
@@ -1478,8 +1518,37 @@ export const createLimaComputerBackend = (
   };
 };
 
+const remoteWorkspaceMarkerPath = (remoteWorkspacePath: string): string =>
+  path.posix.join(remoteWorkspacePath, REMOTE_WORKSPACE_MARKER_RELATIVE_PATH);
+
+const remoteGitPathspec = (): string =>
+  ". ':(exclude).receipt' ':(exclude).receipt/**'";
+
+const remoteDiffCommand = (kind: "patch" | "name-only"): string => [
+  "tmp_index=$(mktemp)",
+  "rm -f \"$tmp_index\"",
+  "trap 'rm -f \"$tmp_index\"' EXIT",
+  "GIT_INDEX_FILE=\"$tmp_index\" git read-tree HEAD",
+  `GIT_INDEX_FILE="$tmp_index" git add -A -- ${remoteGitPathspec()}`,
+  kind === "patch"
+    ? `GIT_INDEX_FILE="$tmp_index" git diff --binary --cached HEAD -- ${remoteGitPathspec()}`
+    : `GIT_INDEX_FILE="$tmp_index" git diff --name-only --cached HEAD -- ${remoteGitPathspec()}`,
+].join("; ");
+
 const createLimaWorkspaceTransport = (): FactoryWorkspaceTransport => ({
-  pushWorkspace: async (input) => {
+  ensureWorkspace: async (input) => {
+    const expectedMarker = buildRemoteWorkspaceMarker({
+      ...input.identity,
+      remotePath: input.remoteWorkspacePath,
+    });
+    const existingMarkerRaw = await input.lease.readFile(remoteWorkspaceMarkerPath(input.remoteWorkspacePath)).catch(() => undefined);
+    if (remoteWorkspaceMarkerMatches(parseRemoteWorkspaceMarker(existingMarkerRaw), expectedMarker)) {
+      const probe = await input.lease.exec(
+        `test -d ${shellQuote(path.posix.join(input.remoteWorkspacePath, ".git"))}`,
+      );
+      if ((probe.exitCode ?? 1) === 0) return;
+    }
+
     const tarPath = await createTempTarPath("receipt-lima-push");
     const remoteTempRoot = remoteTempRootForWorkspace(input.remoteWorkspacePath);
     const remoteTarPath = path.posix.join(remoteTempRoot, "workspace.tar");
@@ -1505,29 +1574,81 @@ const createLimaWorkspaceTransport = (): FactoryWorkspaceTransport => ({
           extract.stderr || `Failed to unpack the task workspace in ${input.remoteWorkspacePath}`,
         );
       }
+      await input.lease.writeFile(
+        remoteWorkspaceMarkerPath(input.remoteWorkspacePath),
+        JSON.stringify(expectedMarker, null, 2),
+      );
     } finally {
       await fs.rm(path.dirname(tarPath), { recursive: true, force: true }).catch(() => undefined);
     }
   },
-  pullWorkspace: async (input) => {
+  collectArtifacts: async (input) => {
     const tarPath = await createTempTarPath("receipt-lima-pull");
     const remoteTempRoot = remoteTempRootForWorkspace(input.remoteWorkspacePath);
-    const remoteTarPath = path.posix.join(remoteTempRoot, "workspace-result.tar");
+    const remoteTarPath = path.posix.join(remoteTempRoot, "workspace-artifacts.tar");
     try {
       const archive = await input.lease.exec([
         `mkdir -p ${shellQuote(remoteTempRoot)}`,
-        `tar --exclude=.git -cf ${shellQuote(remoteTarPath)} -C ${shellQuote(input.remoteWorkspacePath)} .`,
+        `if [ -d ${shellQuote(path.posix.join(input.remoteWorkspacePath, ".receipt", "factory"))} ]; then tar -cf ${shellQuote(remoteTarPath)} -C ${shellQuote(input.remoteWorkspacePath)} .receipt/factory; else tar -cf ${shellQuote(remoteTarPath)} -T /dev/null; fi`,
       ].join("; "));
       if ((archive.exitCode ?? 1) !== 0) {
         throw new FactoryComputerCapabilityError(
-          archive.stderr || `Failed to archive the remote workspace from ${input.remoteWorkspacePath}`,
+          archive.stderr || `Failed to archive remote Receipt artifacts from ${input.remoteWorkspacePath}`,
         );
       }
       await input.lease.download(remoteTarPath, tarPath);
-      await extractWorkspaceTar(tarPath, input.localWorkspacePath);
+      await fs.mkdir(input.localWorkspacePath, { recursive: true });
+      await execFileAsync("tar", [
+        "-xf",
+        tarPath,
+        "-C",
+        input.localWorkspacePath,
+      ], {
+        env: { ...process.env, COPYFILE_DISABLE: "1" },
+        encoding: "utf-8",
+        maxBuffer: 32 * 1024 * 1024,
+      });
       await input.lease.exec(`rm -f ${shellQuote(remoteTarPath)}`).catch(() => undefined);
     } finally {
       await fs.rm(path.dirname(tarPath), { recursive: true, force: true }).catch(() => undefined);
+    }
+  },
+  collectChanges: async (input) => {
+    const [patchResult, namesResult] = await Promise.all([
+      input.lease.exec(remoteDiffCommand("patch"), {
+        cwd: input.remoteWorkspacePath,
+        timeoutMs: 120_000,
+      }),
+      input.lease.exec(remoteDiffCommand("name-only"), {
+        cwd: input.remoteWorkspacePath,
+        timeoutMs: 120_000,
+      }),
+    ]);
+    if ((patchResult.exitCode ?? 1) !== 0) {
+      throw new FactoryComputerCapabilityError(
+        patchResult.stderr || `Failed to generate remote workspace patch from ${input.remoteWorkspacePath}`,
+      );
+    }
+    if ((namesResult.exitCode ?? 1) !== 0) {
+      throw new FactoryComputerCapabilityError(
+        namesResult.stderr || `Failed to list remote workspace patch files from ${input.remoteWorkspacePath}`,
+      );
+    }
+    const patch = patchResult.stdout;
+    const envelope = buildRemotePatchEnvelope({
+      identity: input.identity,
+      patch,
+      touchedFiles: namesResult.stdout.split(/\r?\n/),
+    });
+    try {
+      await applyRemotePatchToLocalWorkspace({
+        localWorkspacePath: input.localWorkspacePath,
+        envelope,
+        patch,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new FactoryComputerSyncError(message);
     }
   },
 });
@@ -1619,6 +1740,12 @@ export const createLimaExecutionBackend = (
     input: CodexRunInput,
     control?: CodexRunControl,
   ): Promise<CodexRunResult> => {
+    await emitFactoryJobProgress(control, {
+      phase: "computer_workspace",
+      eventType: "computer.lease.acquire",
+      summary: "Connecting to the computer.",
+      candidateId: input.candidateId,
+    });
     const lease = await ensureLease();
     const remoteWorkspacePath =
       lease.handle.remoteWorkspaceRoot ??
@@ -1654,10 +1781,26 @@ export const createLimaExecutionBackend = (
     await resetLogFile(input.stdoutPath);
     await resetLogFile(input.stderrPath);
 
-    await workspaceTransport.pushWorkspace({
+    const workspaceIdentity = await workspaceIdentityForCodexInput(input, opts.objectiveId);
+    await emitFactoryJobProgress(control, {
+      phase: "computer_workspace",
+      eventType: "computer.workspace.ensure",
+      summary: "Preparing persistent computer workspace.",
+      workspaceId: workspaceIdentity.workspaceId,
+      candidateId: workspaceIdentity.candidateId,
+    });
+    await workspaceTransport.ensureWorkspace({
       lease,
       localWorkspacePath: input.workspacePath,
       remoteWorkspacePath,
+      identity: workspaceIdentity,
+    });
+    await emitFactoryJobProgress(control, {
+      phase: "computer_workspace",
+      eventType: "computer.workspace.ready",
+      summary: "Persistent computer workspace is ready.",
+      workspaceId: workspaceIdentity.workspaceId,
+      candidateId: workspaceIdentity.candidateId,
     });
     const projection = await authProjector.project();
     const remoteCodexHome = input.isolateCodexHome
@@ -1674,11 +1817,54 @@ export const createLimaExecutionBackend = (
     });
     const stdoutParts: string[] = [];
     const stderrParts: string[] = [];
-    await Promise.resolve(control?.onProgress?.({
-      status: "running",
-      summary: `Remote Codex started on computer ${lease.handle.computerId}.`,
-      progressAt: Date.now(),
-    })).catch(() => undefined);
+    let stdoutJsonBuffer = "";
+    let observedCommandCount = 0;
+    const consumeRemoteCodexJson = async (chunk: string): Promise<void> => {
+      if (!input.jsonOutput) return;
+      stdoutJsonBuffer += chunk;
+      while (stdoutJsonBuffer.includes("\n")) {
+        const newlineIndex = stdoutJsonBuffer.indexOf("\n");
+        const line = stdoutJsonBuffer.slice(0, newlineIndex).trim();
+        stdoutJsonBuffer = stdoutJsonBuffer.slice(newlineIndex + 1);
+        if (!line) continue;
+        const parsed = (() => {
+          try {
+            return asRecord(JSON.parse(line));
+          } catch {
+            return undefined;
+          }
+        })();
+        if (!parsed) continue;
+        const update = progressFromCodexJsonEvent(parsed);
+        if (!update) continue;
+        if (
+          update.eventType?.startsWith("item.")
+          && typeof update.summary === "string"
+          && update.summary.toLowerCase().includes("command")
+        ) {
+          observedCommandCount += 1;
+        }
+        await emitFactoryJobProgress(
+          control,
+          factoryProgressFromCodexUpdate({
+            ...update,
+            stdoutTail: clipTail(stdoutParts.join(""), 900),
+            stderrTail: clipTail(stderrParts.join(""), 600),
+          }, {
+            workspaceId: workspaceIdentity.workspaceId,
+            candidateId: workspaceIdentity.candidateId,
+            commandCount: observedCommandCount,
+          }),
+        );
+      }
+    };
+    await emitFactoryJobProgress(control, {
+      phase: "agent_running",
+      eventType: "computer.codex.start",
+      summary: `Codex is running inside computer ${lease.handle.computerId}.`,
+      workspaceId: workspaceIdentity.workspaceId,
+      candidateId: workspaceIdentity.candidateId,
+    });
     const result = await lease.exec(buildRemoteCodexCommand({
       codexInput: input,
       remoteWorkspacePath,
@@ -1703,31 +1889,60 @@ export const createLimaExecutionBackend = (
       onStdout: async (chunk) => {
         stdoutParts.push(chunk);
         await fs.appendFile(input.stdoutPath, chunk, "utf-8").catch(() => undefined);
+        await consumeRemoteCodexJson(chunk);
       },
       onStderr: async (chunk) => {
         stderrParts.push(chunk);
         await fs.appendFile(input.stderrPath, chunk, "utf-8").catch(() => undefined);
       },
     });
-    await workspaceTransport.pullWorkspace({
+    // The registered local child is the `limactl shell` transport. Once the
+    // remote command exits, artifact pull-back is controller work and should not
+    // be reported as a still-running Codex child.
+    await Promise.resolve(control?.onChildExit?.({
+      pid: 0,
+      command: `limactl shell ${lease.handle.computerId}`,
+      workspacePath: input.workspacePath,
+      startedAt: Date.now(),
+      exitCode: result.exitCode,
+      signal: (result.signal as NodeJS.Signals | null) ?? null,
+    })).catch(() => undefined);
+    await emitFactoryJobProgress(control, {
+      phase: "collecting_artifacts",
+      eventType: "computer.artifacts.collect",
+      summary: "Collecting task artifacts.",
+      workspaceId: workspaceIdentity.workspaceId,
+      candidateId: workspaceIdentity.candidateId,
+    });
+    await workspaceTransport.collectArtifacts({
       lease,
       remoteWorkspacePath,
       localWorkspacePath: input.workspacePath,
+    });
+    await emitFactoryJobProgress(control, {
+      phase: "reconciling_patch",
+      eventType: "computer.patch.collect",
+      summary: "Collecting remote workspace changes.",
+      workspaceId: workspaceIdentity.workspaceId,
+      candidateId: workspaceIdentity.candidateId,
+    });
+    await workspaceTransport.collectChanges({
+      lease,
+      remoteWorkspacePath,
+      localWorkspacePath: input.workspacePath,
+      identity: workspaceIdentity,
+    });
+    await emitFactoryJobProgress(control, {
+      phase: "complete",
+      eventType: "computer.complete",
+      summary: "Computer execution finished.",
+      workspaceId: workspaceIdentity.workspaceId,
+      candidateId: workspaceIdentity.candidateId,
     });
     const stdout = stdoutParts.join("");
     const stderr = stderrParts.join("");
     await fs.writeFile(input.stdoutPath, stdout, "utf-8");
     await fs.writeFile(input.stderrPath, stderr, "utf-8");
-    if (control?.onChildExit) {
-      await Promise.resolve(control.onChildExit({
-        pid: 0,
-        command: `limactl shell ${lease.handle.computerId}`,
-        workspacePath: input.workspacePath,
-        startedAt: Date.now(),
-        exitCode: result.exitCode,
-        signal: (result.signal as NodeJS.Signals | null) ?? null,
-      })).catch(() => undefined);
-    }
     return {
       exitCode: result.exitCode,
       signal: (result.signal as NodeJS.Signals | null) ?? null,
@@ -1751,10 +1966,11 @@ export const createLimaExecutionBackend = (
       );
     const remoteHome = config.remoteHomeOverride
       ?? remoteHomeForWorkspace(remoteWorkspacePath);
-    await workspaceTransport.pushWorkspace({
+    await workspaceTransport.ensureWorkspace({
       lease,
       localWorkspacePath: input.workspacePath,
       remoteWorkspacePath,
+      identity: await workspaceIdentityForPath(input.workspacePath, opts.objectiveId),
     });
     const projection = await authProjector.project();
     await applyAuthProjection(lease, projection, remoteHome);
@@ -1785,11 +2001,6 @@ export const createLimaExecutionBackend = (
       });
       if ((execResult.exitCode ?? 1) !== 0) break;
     }
-    await workspaceTransport.pullWorkspace({
-      lease,
-      remoteWorkspacePath,
-      localWorkspacePath: input.workspacePath,
-    });
     return results;
   };
 

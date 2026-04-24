@@ -4,6 +4,7 @@ import type {
   FactoryObjectiveDetail,
   FactoryTaskView,
 } from "../factory-types";
+import { summarizeFactoryLiveProgressPayload } from "./live-progress";
 
 type FactoryLoadingTone = "info" | "warning" | "danger" | "success";
 
@@ -93,6 +94,18 @@ const summarizeSignal = (value: string | undefined): string | undefined => {
   if (boldHeading) return sentenceFromPhrase(boldHeading);
   const firstSentence = text.match(/^(.{1,160}?[.!?])(?:\s|$)/)?.[1];
   return truncateText(firstSentence ?? text, 160);
+};
+
+const summarizeJobProgress = (
+  job: { readonly result?: Readonly<Record<string, unknown>> } | undefined,
+): string | undefined => {
+  const result = job?.result;
+  if (!result) return undefined;
+  return summarizeFactoryLiveProgressPayload({
+    summary: typeof result.summary === "string" ? result.summary : undefined,
+    phase: result.phase,
+    eventType: result.eventType,
+  });
 };
 
 const taskDetail = (task: Pick<FactoryTaskView, "taskId" | "status" | "jobStatus" | "elapsedMs"> | undefined): string | undefined => {
@@ -193,10 +206,11 @@ const phaseMeta = (
 };
 
 export const summarizeFactoryTaskSignal = (
-  task: Pick<FactoryTaskView, "lastMessage" | "stdoutTail" | "stderrTail" | "artifactSummary" | "latestSummary">,
+  task: Pick<FactoryTaskView, "job" | "lastMessage" | "stdoutTail" | "stderrTail" | "artifactSummary" | "latestSummary">,
 ): string => {
   return (
-    summarizeSignal(task.lastMessage)
+    summarizeJobProgress(task.job)
+    ?? summarizeSignal(task.lastMessage)
     ?? summarizeSignal(task.artifactSummary)
     ?? summarizeSignal(task.latestSummary)
     ?? summarizeSignal(task.stdoutTail)
@@ -220,10 +234,12 @@ export const buildFactoryObjectiveLoadingState = (input: {
     ? undefined
     : input.live?.activeTasks[0]
       ?? input.detail.tasks.find((task) => task.status === "running" || task.status === "reviewing");
+  const progressSignal = activeTask ? summarizeJobProgress(activeTask.job) : undefined;
   const signal = activeTask ? summarizeFactoryTaskSignal(activeTask) : summarizeSignal(input.detail.latestSummary);
   const nextAction = truncateText(input.detail.nextAction, 180);
   const detail = taskDetail(activeTask);
-  const shouldPreferSignal = (input.detail.phaseDetail ?? input.detail.phase) === "collecting_evidence"
+  const shouldPreferSignal = Boolean(progressSignal)
+    || (input.detail.phaseDetail ?? input.detail.phase) === "collecting_evidence"
     || (input.detail.phaseDetail ?? input.detail.phase) === "synthesizing"
     || (input.detail.phaseDetail ?? input.detail.phase) === "integrating"
     || (input.detail.phaseDetail ?? input.detail.phase) === "promoting";

@@ -79,6 +79,10 @@ import {
   renderFactoryReceiptAuditText,
 } from "../audit";
 import {
+  readFactoryDoctorReport,
+  renderFactoryDoctorText,
+} from "../doctor";
+import {
   renderFactoryLongRunExperimentText,
   runFactoryLongRunExperiment,
 } from "../experiment";
@@ -532,6 +536,11 @@ const printFactoryUsage = (subcommand?: string): void => {
         "receipt factory audit [--limit <n>] [--objective <id>] [--json] [--output-file <path>]",
       );
       return;
+    case "doctor":
+      console.log(
+        "receipt factory doctor <objectiveId|taskId|candidateId|jobId|runId> [--json] [--compact] [--output-file <path>]",
+      );
+      return;
     case "experiment":
       console.log(
         "receipt factory experiment long-run [--json] [--output-dir <path>] [--codex-bin <path>] [--keep-workdir]",
@@ -555,6 +564,7 @@ const printFactoryUsage = (subcommand?: string): void => {
           "  receipt factory parse [<objectiveId|taskId|candidateId|jobId|runId>] [--json] [--output-file <path>]",
           "  receipt factory investigate <objectiveId|taskId|candidateId|jobId|runId> [--json] [--compact] [--output-file <path>] [--as-of-ts <ts>]",
           "  receipt factory audit [--limit <n>] [--objective <id>] [--json] [--output-file <path>]",
+          "  receipt factory doctor <objectiveId|taskId|candidateId|jobId|runId> [--json] [--compact] [--output-file <path>]",
           "",
           "Factory write / control:",
           "  receipt factory init [--repo-root <path>]",
@@ -854,6 +864,39 @@ const printFactoryAudit = async (opts: {
     flags: opts.flags,
     asJson: false,
     value: renderFactoryReceiptAuditText(report),
+  });
+};
+
+const printFactoryDoctor = async (opts: {
+  readonly cwd: string;
+  readonly flags: Flags;
+  readonly targetId?: string;
+  readonly asJson: boolean;
+}): Promise<void> => {
+  if (!opts.targetId) {
+    throw new Error("factory doctor requires <objectiveId|taskId|candidateId|jobId|runId>");
+  }
+  const repoRootOverride = asString(opts.flags, "repo-root");
+  const runtime = await resolveFactoryRuntimeConfig(opts.cwd, repoRootOverride);
+  const dataDir = path.resolve(
+    asString(opts.flags, "data-dir") ?? runtime.dataDir,
+  );
+  const repoRoot = path.resolve(repoRootOverride ?? runtime.repoRoot);
+  const report = await readFactoryDoctorReport(dataDir, repoRoot, opts.targetId);
+  if (opts.asJson) {
+    await printFactoryReadOutput({
+      flags: opts.flags,
+      asJson: true,
+      value: report,
+    });
+    return;
+  }
+  await printFactoryReadOutput({
+    flags: opts.flags,
+    asJson: false,
+    value: renderFactoryDoctorText(report, {
+      compact: parseBooleanFlag(opts.flags, "compact"),
+    }),
   });
 };
 
@@ -1369,6 +1412,16 @@ export const handleFactoryCommand = async (
     await printFactoryAudit({
       cwd,
       flags,
+      asJson: json,
+    });
+    return;
+  }
+
+  if (subcommand === "doctor") {
+    await printFactoryDoctor({
+      cwd,
+      flags,
+      targetId: args[1],
       asJson: json,
     });
     return;

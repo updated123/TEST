@@ -55,16 +55,31 @@ export type FactoryComputerBackend = {
   readonly reconnect: (handle: FactoryComputerLeaseHandle) => Promise<FactoryComputerLease | undefined>;
 };
 
+export type FactoryWorkspaceIdentity = {
+  readonly workspaceId: string;
+  readonly objectiveId?: string;
+  readonly taskId?: string;
+  readonly candidateId?: string;
+  readonly baseCommit?: string;
+};
+
 export type FactoryWorkspaceTransport = {
-  readonly pushWorkspace: (input: {
+  readonly ensureWorkspace: (input: {
     readonly lease: FactoryComputerLease;
     readonly localWorkspacePath: string;
     readonly remoteWorkspacePath: string;
+    readonly identity: FactoryWorkspaceIdentity;
   }) => Promise<void>;
-  readonly pullWorkspace: (input: {
+  readonly collectArtifacts: (input: {
     readonly lease: FactoryComputerLease;
     readonly remoteWorkspacePath: string;
     readonly localWorkspacePath: string;
+  }) => Promise<void>;
+  readonly collectChanges: (input: {
+    readonly lease: FactoryComputerLease;
+    readonly remoteWorkspacePath: string;
+    readonly localWorkspacePath: string;
+    readonly identity: FactoryWorkspaceIdentity;
   }) => Promise<void>;
 };
 

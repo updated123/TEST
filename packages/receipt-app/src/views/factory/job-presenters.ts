@@ -1,4 +1,5 @@
 import type { QueueJob } from "../../adapters/sqlite-queue";
+import { summarizeFactoryLiveProgressPayload } from "../../services/factory/live-progress";
 
 type QueueJobSummaryOptions = {
   readonly preferNoteBeforeMessage?: boolean;
@@ -39,7 +40,11 @@ const queueJobResultSummary = (
   const message = asString(result?.message);
   const note = asString(result?.note);
   const orderedTail = preferNoteBeforeMessage ? [note, message] : [message, note];
-  return asString(result?.summary)
+  return summarizeFactoryLiveProgressPayload({
+    summary: asString(result?.summary),
+    phase: result?.phase,
+    eventType: result?.eventType,
+  })
     ?? asString(result?.finalResponse)
     ?? orderedTail[0]
     ?? orderedTail[1]

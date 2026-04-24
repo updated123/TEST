@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { LocalCodexExecutor } from "./codex-executor";
+import { LocalCodexExecutor, progressFromCodexJsonEvent } from "./codex-executor";
 
 const tempRoots: string[] = [];
 
@@ -38,6 +38,23 @@ process.stdin.on("end", () => {
 };
 
 describe("LocalCodexExecutor", () => {
+  it("converts Codex JSON item events into progress updates", () => {
+    const progress = progressFromCodexJsonEvent({
+      type: "item.started",
+      item: {
+        type: "command_execution",
+        command: "bun test",
+      },
+    }, 123);
+
+    expect(progress).toEqual({
+      status: "running",
+      summary: "Running command: bun test",
+      progressAt: 123,
+      eventType: "item.started",
+    });
+  });
+
   it("resolves after the child exits and reads the final message artifact", async () => {
     const root = await makeTempRoot();
     const bin = await writeFakeCodex(root);

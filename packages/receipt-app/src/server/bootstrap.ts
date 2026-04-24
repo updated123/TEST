@@ -1140,7 +1140,7 @@ const jobHandlers = {
     defaultSubConfig: {
       maxIterations: 8,
       maxToolOutputChars: 6000,
-      memoryScope: "repos/factory/profiles/generalist",
+      memoryScope: "factory-chat:auto",
       workspace: ".",
     },
     runtime: agentRuntime,

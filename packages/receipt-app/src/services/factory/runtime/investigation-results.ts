@@ -25,6 +25,7 @@ import type {
 const InvestigationSemanticSynthesisSchema = z.object({
   status: z.enum(["answered", "partial", "blocked"]),
   conclusion: z.string().min(1),
+  answer: z.string().min(1).nullable().optional(),
   findings: z.array(z.object({
     title: z.string().min(1),
     summary: z.string().min(1),
@@ -117,16 +118,23 @@ const summarizeMountedEvidenceMetrics = (
   return summaryMetrics;
 };
 
-// Direct command recovery is intentionally narrow. Bootstrap probes often use
-// generic Python heredocs to inspect the task packet; treating every heredoc as
-// investigation evidence lets checkpoint recovery approve a task that never ran
-// the requested audit. Only commands that visibly target AWS/AWS SDK evidence
-// collection are promoted into evidence records.
-const DIRECT_EVIDENCE_COMMAND_RE = /\baws\b|subprocess\.(?:check_output|run)\(\s*\[\s*['"]aws['"]|(?:boto3|botocore|aws_)/i;
-const BOOTSTRAP_COMMAND_RE = /sed -n|memory\.cjs|SKILL|CONTEXT PACK|TASK CONTEXT SUMMARY|find .*SKILL\.md|rg --files/i;
+// Direct command recovery is intentionally bounded. Bootstrap probes often read
+// the packet or skills; treating them as evidence lets checkpoint recovery
+// approve a task that never inspected the target. Repo/cloud/test commands are
+// promoted, but packet/bootstrap reads are filtered out below.
+const DIRECT_EVIDENCE_COMMAND_RE = /\baws\b|subprocess\.(?:check_output|run)\(\s*\[\s*['"]aws['"]|(?:boto3|botocore|aws_)|(?:^|[\s"';&|()])(?:rg|grep|git|find|sed|nl|tree|jq|go|bun|npm|pnpm|yarn|pytest|python3?|node)\b/i;
+const BOOTSTRAP_COMMAND_RE = /\.receipt\/factory|memory\.cjs|context-pack|context summary|TASK CONTEXT SUMMARY|CONTEXT PACK|SKILL\.md|find .*SKILL\.md|rg --files .*SKILL/i;
 
-const isDirectEvidenceCommand = (command: string): boolean =>
+export const isDirectInvestigationEvidenceCommand = (command: string): boolean =>
   DIRECT_EVIDENCE_COMMAND_RE.test(command) && !BOOTSTRAP_COMMAND_RE.test(command);
+
+const directEvidenceToolName = (command: string): string => {
+  if (command.includes("python3 - <<") && /\baws\b|boto3|botocore|aws_/i.test(command)) return "python3_subprocess_aws";
+  if (/\baws\b/i.test(command)) return "aws_cli_command";
+  if (/\b(?:rg|grep|sed|nl|tree|find)\b/i.test(command)) return "repo_inspection_command";
+  if (/\b(?:go test|bun test|npm test|pnpm test|yarn test|pytest)\b/i.test(command)) return "validation_command";
+  return "direct_command";
+};
 
 const summarizeDirectCommandMetrics = (
   parsedOutput: unknown,
@@ -230,6 +238,7 @@ export const buildFallbackInvestigationSemanticResult = (input: {
   return {
     status: hasHelperEvidence(input.helperEvidence) ? "answered" : "partial",
     conclusion: fallbackSummary,
+    answer: fallbackSummary,
     findings: input.helperEvidence.evidence
       .slice(0, 6)
       .map((item) => ({
@@ -298,6 +307,7 @@ export const synthesizeInvestigationSemanticResult = async (input: {
     });
     const parsed = normalizeInvestigationSemanticResult({
       ...llmResult.parsed,
+      answer: llmResult.parsed.answer,
       nextAction: llmResult.parsed.nextAction,
     });
     return parsed ?? fallback;
@@ -474,7 +484,7 @@ export const extractInvestigationHelperEvidence = async (input: {
     aggregatedOutput: string,
     exitCode: number | undefined,
   ): void => {
-    if (!isDirectEvidenceCommand(command)) return;
+    if (!isDirectInvestigationEvidenceCommand(command)) return;
     const parsedOutput = parseJsonObjectCandidate(aggregatedOutput);
     const summary = summarizeDirectCommandOutput(parsedOutput, aggregatedOutput);
     const commandKey = command;
@@ -499,7 +509,7 @@ export const extractInvestigationHelperEvidence = async (input: {
       objective_id: input.objectiveId ?? (() => { throw new Error("direct command evidence requires objectiveId"); })(),
       task_id: input.taskId ?? (() => { throw new Error("direct command evidence requires taskId"); })(),
       timestamp: Date.now(),
-      tool_name: command.includes("python3 - <<") ? "python3_subprocess_aws" : "aws_cli_command",
+      tool_name: directEvidenceToolName(command),
       command_or_api: command,
       inputs: {
         source: "command_execution",

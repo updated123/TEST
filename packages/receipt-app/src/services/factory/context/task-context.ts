@@ -15,6 +15,7 @@ import type { GraphRef } from "@receipt/core/graph";
 import type { Runtime } from "@receipt/core/runtime";
 import { CONTROL_RECEIPT_TYPES } from "../../../engine/runtime/control-receipts";
 import type { FactoryCloudExecutionContext } from "../../factory-cloud-context";
+import { readPersistedSystemImprovementReport, systemImprovementArtifactPaths } from "../system-improvement-artifacts";
 import {
   helperCatalogArtifactRefs,
   loadFactoryHelperContext,
@@ -40,6 +41,7 @@ import type {
 type FactoryContextBuilderDeps = {
   readonly runtime: Runtime<FactoryCmd, FactoryEvent, FactoryState>;
   readonly memoryTools?: MemoryTools;
+  readonly dataDir: string;
   readonly profileRoot: string;
   readonly latestTaskCandidate: (
     state: FactoryState,
@@ -95,6 +97,46 @@ type FactoryDirectCodexProbeContextPackInput = {
 };
 
 const artifactRef = (ref: string, label?: string): GraphRef => ({ kind: "artifact", ref, label });
+
+const summarizeSystemImprovement = (
+  report: Awaited<ReturnType<typeof readPersistedSystemImprovementReport>>,
+): string | undefined => {
+  if (!report) return undefined;
+  const health = report.healthStatus.replace(/_/g, " ");
+  const summary = [
+    `Health ${health}.`,
+    `${report.auditSummary.weakObjectives}/${report.auditSummary.objectivesAudited} weak objectives.`,
+  ];
+  if (report.contextSummary.hardFailureCount > 0) {
+    summary.push(`${report.contextSummary.hardFailureCount} hard context failures.`);
+  }
+  if (report.dstSummary.replayFailures > 0 || report.dstSummary.deterministicFailures > 0) {
+    summary.push(
+      `DST replay failures ${report.dstSummary.replayFailures}, deterministic failures ${report.dstSummary.deterministicFailures}.`,
+    );
+  }
+  const topAnomaly = report.auditSummary.topAnomalies[0];
+  if (topAnomaly) {
+    summary.push(`Top anomaly ${topAnomaly.category} (${topAnomaly.count}).`);
+  }
+  const recommendation = report.selectedRecommendation ?? report.recommendations[0];
+  if (recommendation) {
+    summary.push(
+      `Selected improvement: ${recommendation.summary} [${recommendation.scope}, ${recommendation.confidence} confidence].`,
+    );
+  }
+  return summary.join(" ");
+};
+
+const shouldIncludeFactorySelfImprovementContext = (
+  state: FactoryState,
+  task: FactoryTaskRecord,
+  taskPrompt: string,
+): boolean => {
+  const text = `${state.title}\n${state.prompt}\n${task.title}\n${taskPrompt}`;
+  return /\b(factory|receipt|agent|worker|doctor|orchestrator|packet|memory|objective|controller)\b|context\s+(?:pack|packet)/i
+    .test(text);
+};
 
 const objectiveTaskStatusPriority = (status: FactoryTaskStatus): number => {
   switch (status) {
@@ -405,7 +447,8 @@ export const buildFactoryTaskContextPack = async (
     .slice(0, 20)
     .reverse();
   const contract = deps.objectiveContractForState(state);
-  const [overview, objectiveMemory, integrationMemory, repoAuditMemory] = await Promise.all([
+  const includeFactorySelfImprovement = shouldIncludeFactorySelfImprovementContext(state, task, taskPrompt);
+  const [overview, objectiveMemory, integrationMemory, repoAuditMemory, systemImprovementReport] = await Promise.all([
     summarizeFactoryMemoryScope({
       memoryTools: deps.memoryTools,
       scope: `factory/objectives/${state.objectiveId}`,
@@ -427,13 +470,18 @@ export const buildFactoryTaskContextPack = async (
       maxChars: 360,
       operation: "summarize-scope",
     }),
-    summarizeFactoryMemoryScope({
-      memoryTools: deps.memoryTools,
-      scope: "factory/audits/repo",
-      query: `${state.title}\n${task.title}`,
-      maxChars: 400,
-      operation: "summarize-scope",
-    }),
+    includeFactorySelfImprovement
+      ? summarizeFactoryMemoryScope({
+          memoryTools: deps.memoryTools,
+          scope: "factory/audits/repo",
+          query: `${state.title}\n${task.title}`,
+          maxChars: 400,
+          operation: "summarize-scope",
+        })
+      : Promise.resolve(undefined),
+    includeFactorySelfImprovement
+      ? readPersistedSystemImprovementReport(deps.dataDir).catch(() => undefined)
+      : Promise.resolve(undefined),
   ]);
   const helperCatalog = await loadFactoryHelperContext({
     profileRoot: deps.profileRoot,
@@ -447,6 +495,12 @@ export const buildFactoryTaskContextPack = async (
   const sharedArtifactRefs = [
     artifactRef(deps.objectiveProfileArtifactPath(state.objectiveId), "objective profile snapshot"),
     artifactRef(deps.objectiveSkillSelectionArtifactPath(state.objectiveId), "objective profile skills"),
+    ...(systemImprovementReport
+      ? [
+          artifactRef(systemImprovementArtifactPaths(deps.dataDir).jsonPath, "repo system improvement report"),
+          artifactRef(systemImprovementArtifactPaths(deps.dataDir).textPath, "repo system improvement summary"),
+        ]
+      : []),
     ...helperCatalogArtifactRefs(helperCatalog).map((ref) => artifactRef(ref.ref, ref.label)),
   ];
   const [frontierTasks, recentCompletedTasks, integrationTasks] = await Promise.all([
@@ -503,6 +557,7 @@ export const buildFactoryTaskContextPack = async (
       objective: objectiveMemory,
       integration: integrationMemory,
       repoAudit: repoAuditMemory,
+      systemImprovement: summarizeSystemImprovement(systemImprovementReport),
     },
     investigation: {
       reports: state.investigation.reportOrder

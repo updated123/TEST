@@ -29,6 +29,40 @@ const resolveCheckedInSkillPathsForPrompt = (
   return [...new Set(skillPaths)];
 };
 
+export const inferInvestigationAnswerShapeHints = (input: {
+  readonly objectivePrompt: string;
+  readonly taskPrompt: string;
+  readonly acceptanceCriteria: ReadonlyArray<string>;
+  readonly proofExpectation?: string;
+}): ReadonlyArray<string> => {
+  const text = [
+    input.objectivePrompt,
+    input.taskPrompt,
+    ...input.acceptanceCriteria,
+    input.proofExpectation ?? "",
+  ].join("\n").toLowerCase();
+  const hints = [
+    "Keep answer compact: deliver the requested shape first, then only the evidence/risk bullets needed to trust it.",
+  ];
+  if (/\b(table|chart|matrix|columns?|csv|spreadsheet)\b/i.test(text)) {
+    hints.push("If a table/chart/matrix is requested, put a compact Markdown table in answer, preserve requested columns, and include totals when requested.");
+  }
+  if (/\btop\s+\d+|(?:list|rank|prioriti[sz]e)\b/i.test(text)) {
+    hints.push("If a ranked/list output is requested, use a numbered list with the requested count; include evidence, confidence, impact, and next action when the prompt asks for them.");
+  }
+  if (/\b(plan|architecture|design|migration|deploy|rollout)\b/i.test(text)) {
+    hints.push("If a plan/architecture output is requested, answer with phases, concrete commands/files/services, risks, validation, and the next decision.");
+  }
+  if (/\b(audit|review|investigate|findings?|improvements?|risks?)\b/i.test(text)) {
+    hints.push("For audits/reviews, prefer a findings table or tight finding bullets: issue, evidence, impact, confidence, next action.");
+  }
+  if (/\b(research|data|analysis|source|cite|citation)\b/i.test(text)) {
+    hints.push("For research/data work, separate fact from inference and cite evidence labels or source refs beside claims.");
+  }
+  hints.push("scriptsRun should list exact evidence-producing commands for any CLI/tool used; omit packet/bootstrap reads.");
+  return hints;
+};
+
 const renderTaskPromptBody = (input: {
   readonly state: FactoryState;
   readonly task: FactoryTaskRecord;
@@ -53,6 +87,14 @@ const renderTaskPromptBody = (input: {
   readonly factoryCliPrefix: string;
 }): string[] => {
   const checkedInSkillPaths = resolveCheckedInSkillPathsForPrompt(input.payload);
+  const answerShapeHints = input.state.objectiveMode === "investigation"
+    ? inferInvestigationAnswerShapeHints({
+        objectivePrompt: input.state.prompt,
+        taskPrompt: input.taskPrompt,
+        acceptanceCriteria: input.objectiveContract.acceptanceCriteria,
+        proofExpectation: input.objectiveContract.proofExpectation,
+      })
+    : [];
   const bootstrapTargets = [
     ...(input.contextSummaryPathForPrompt
       ? [`Task Context Summary (controller-precomputed bootstrap digest): ${input.contextSummaryPathForPrompt}`]
@@ -170,6 +212,8 @@ const renderTaskPromptBody = (input: {
     ...(input.helperCatalog?.guidance ? renderFactoryHelperPromptSection(input.helperCatalog) : []),
     ...cloudContextSection,
     ...input.validationSection,
+    answerShapeHints.length > 0 ? `## Answer Shape and Token Budget` : ``,
+    ...answerShapeHints.map((hint) => `- ${hint}`),
     ``,
     `## Bootstrap Context`,
     `The prompt is bootstrap only. The controller already prepared a task context summary from the manifest, context pack, scoped memory, receipts, and mounted evidence.`,
@@ -205,13 +249,18 @@ const renderTaskPromptBody = (input: {
     `Return exactly one JSON object matching this schema:`,
     `Write JSON to ${input.resultPathForPrompt} with:`,
     input.state.objectiveMode === "investigation"
-      ? `{ "status": "answered" | "partial" | "blocked", "conclusion": string, "findings": [{ "title": string, "summary": string, "confidence": "confirmed" | "inferred" | "uncertain", "evidenceRefLabels": string[] }], "uncertainties": string[], "nextAction": string | null }`
+      ? `{ "status": "answered" | "partial" | "blocked", "conclusion": string, "answer": string | null, "findings": [{ "title": string, "summary": string, "confidence": "confirmed" | "inferred" | "uncertain", "evidenceRefLabels": string[] }], "scriptsRun": [{ "command": string, "summary": string | null, "status": "ok" | "warning" | "error" | null }] | null, "uncertainties": string[], "nextAction": string | null }`
       : `{ "outcome": "approved" | "changes_requested" | "blocked" | "partial", "summary": string, "handoff": string | null, "presentation": { "kind": "inline" | "artifacts" | "investigation_report" | "generic", "inlineBody": string | null, "primaryArtifactLabels": string[] | null, "renderHint": "table" | "report" | "list" | "generic" }, "artifacts": [{ "label": string, "path": string | null, "summary": string | null }], "scriptsRun": [{ "command": string, "summary": string | null, "status": "ok" | "warning" | "error" | null }], "completion": { "changed": string[], "proof": string[], "remaining": string[] }, "alignment": { "verdict": "aligned" | "uncertain" | "drifted", "satisfied": string[], "missing": string[], "outOfScope": string[], "rationale": string }, "nextAction": string | null }`,
-    `Do not write this file yourself.`,
     `Do not write ${input.resultPathForPrompt} yourself. Return exactly that JSON object as your final response and the runtime will persist it there.`,
     input.state.objectiveMode === "investigation"
       ? `Keep the semantic payload small. The controller will build presentation, artifact refs, completion, and the final investigation report from mounted evidence and telemetry.`
       : `Use presentation to tell the orchestrator how to render the terminal result. Keep summary short and operational rather than chat-ready prose.`,
+    input.state.objectiveMode === "investigation"
+      ? `The answer field is the user-facing deliverable. If the user asked for a table, chart, checklist, report, totals, or exact columns, put that exact shape in answer (Markdown table preferred for tables) instead of only summarizing it in findings.`
+      : ``,
+    input.state.objectiveMode === "investigation"
+      ? `The scriptsRun field must list exact evidence-producing commands you actually ran, including repo/code commands such as rg, sed, nl, git, test commands, AWS/GCP/Datadog CLI commands, and helper commands. Do not list packet/bootstrap reads as evidence.`
+      : ``,
     input.state.objectiveMode === "investigation"
       ? `If you need a richer scratch report, keep it local in an artifact and point to it with evidenceRefLabels already present in the packet or command output.`
       : `If you want to keep a richer markdown or JSON report, write it as a task artifact and reference it from artifacts. The final response itself must stay strict JSON.`,

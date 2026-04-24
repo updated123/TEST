@@ -31,6 +31,9 @@ export type FactoryMemoryScopeSpec = {
   readonly readOnly?: boolean;
 };
 
+export const factoryRepoSharedMemoryScope = (repoKey: string): string =>
+  `repos/${repoKey}/shared`;
+
 export type FactoryContextTaskNode = {
   readonly taskId: string;
   readonly taskKind: FactoryTaskRecord["taskKind"];
@@ -135,6 +138,7 @@ export type FactoryContextPack = {
     readonly objective?: string;
     readonly integration?: string;
     readonly repoAudit?: string;
+    readonly systemImprovement?: string;
   };
   readonly investigation: {
     readonly reports: ReadonlyArray<FactoryInvestigationTaskReport>;
@@ -205,6 +209,7 @@ export const buildTaskMemoryScopes = (
   task: FactoryTaskRecord,
   candidateId: string,
   taskPrompt = task.prompt,
+  repoSharedMemoryScope = "factory/repo/shared",
 ): ReadonlyArray<FactoryMemoryScopeSpec> => {
   const baseQuery = `${state.title}\n${task.title}\n${taskPrompt}`;
   return [
@@ -217,7 +222,9 @@ export const buildTaskMemoryScopes = (
     },
     {
       key: "repo",
-      scope: "factory/repo/shared",
+      // Repo-shared memory must follow the active target repo so work on one
+      // external checkout does not pollute another repo's durable context.
+      scope: repoSharedMemoryScope,
       label: "Repo shared memory",
       defaultQuery: `${state.title}\n${task.title}`,
       readOnly: true,
@@ -718,6 +725,7 @@ export const renderTaskContextSummary = (
     pack.memory.overview ? `Overview: ${pack.memory.overview}` : "",
     pack.objectiveSlice.objectiveMemorySummary ? `Objective memory: ${pack.objectiveSlice.objectiveMemorySummary}` : "",
     pack.objectiveSlice.integrationMemorySummary ? `Integration memory: ${pack.objectiveSlice.integrationMemorySummary}` : "",
+    pack.memory.systemImprovement ? `Repo-wide improvement signal: ${pack.memory.systemImprovement}` : "",
     pack.memory.repoAudit ? `Recent audit signals: ${pack.memory.repoAudit}` : "",
     "",
     "## Objective Contract",

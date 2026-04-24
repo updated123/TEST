@@ -485,6 +485,10 @@ export type FactoryLiveOutputSnapshot = {
   readonly active: boolean;
   readonly handoffPhase: FactoryLiveOutputHandoffPhase;
   readonly summary?: string;
+  readonly progressPhase?: string;
+  readonly progressEventType?: string;
+  readonly progressAt?: number;
+  readonly progressDetail?: string;
   readonly taskId?: string;
   readonly candidateId?: string;
   readonly jobId?: string;

@@ -102,7 +102,7 @@ export type FactoryChatResolvedProfile = {
     readonly childDedupe: "none" | "by_run_and_prompt";
   };
   readonly objectivePolicy: FactoryChatResolvedObjectivePolicy;
-  readonly selectionReason: "requested" | "default";
+  readonly selectionReason: "requested" | "default" | "inferred";
   readonly resolvedHash: string;
   readonly systemPrompt: string;
   readonly promptPath: string;
@@ -193,6 +193,12 @@ const DEFAULT_FACTORY_ACTION_POLICY: FactoryChatResolvedActionPolicy = {
 
 const ensureProfileDir = (profileRoot: string): string =>
   path.join(profileRoot, PROFILE_DIR);
+
+const configuredRepoKeyRoots = (): ReadonlyArray<string> =>
+  unique([
+    process.env.RECEIPT_REPO_ROOT?.trim(),
+    DEFAULT_FACTORY_PROFILE_ROOT,
+  ].filter((candidate): candidate is string => Boolean(candidate)).map((candidate) => path.resolve(candidate)));
 
 /**
  * Receipt profiles are part of the installed runtime, but Factory objectives can
@@ -381,6 +387,74 @@ const parseProfileMarkdown = (
   };
 };
 
+const SOFTWARE_WORK_RE = /\b(repo|repository|codebase|route|routes|endpoint|endpoints|handler|controller|middleware|auth|authentication|api|service|package|module|test|tests|typescript|javascript|python|go|sql|schema|database|implementation|refactor|bug|feature)\b/i;
+const INFRASTRUCTURE_WORK_RE = /\b(aws|gcp|azure|cloud|datadog|terraform|kubernetes|kubectl|deploy|deployment|network|vpc|iam|s3|lambda|ecs|rds|cost|observability|logs|metrics|incident)\b/i;
+const QA_WORK_RE = /\b(review|readiness|regression|coverage|acceptance|qa|quality|verify|validation|test plan|ship)\b/i;
+const OPERATOR_WORK_RE = /\b(browser|spreadsheet|slides?|presentation|deck|document|report|artifact|research|website|scrape|workflow|file)\b/i;
+
+const profileRouteText = (profile: FactoryChatProfile): string =>
+  [
+    profile.id,
+    profile.label,
+    ...profile.roles,
+    ...profile.responsibilities,
+    profile.mdBody,
+  ].join("\n").toLowerCase();
+
+const problemTokens = (problem: string): ReadonlyArray<string> =>
+  unique(problem.toLowerCase().match(/[a-z][a-z0-9_-]{3,}/g) ?? []);
+
+const scoreProfileForProblem = (
+  profile: FactoryChatProfile,
+  problem: string,
+): number => {
+  const text = profileRouteText(profile);
+  const ownerText = [...profile.roles, profile.label].join("\n").toLowerCase();
+  let score = 0;
+  if (SOFTWARE_WORK_RE.test(problem) && /\b(software|code|repo|implementation)\b/.test(ownerText)) score += 100;
+  if (INFRASTRUCTURE_WORK_RE.test(problem) && /\b(infrastructure|cloud|aws|gcp|azure|operational)\b/.test(ownerText)) score += 100;
+  if (QA_WORK_RE.test(problem) && /\b(qa|quality|review|regression|validation)\b/.test(ownerText)) score += 100;
+  if (OPERATOR_WORK_RE.test(problem) && /\b(operator|workspace|artifact|browser|research)\b/.test(ownerText)) score += 100;
+  for (const token of problemTokens(problem)) {
+    if (text.includes(token)) score += 1;
+  }
+  if (profile.isDefault) score -= 6;
+  return score;
+};
+
+const selectFactoryChatProfile = (
+  profiles: ReadonlyArray<FactoryChatProfile>,
+  input: {
+    readonly requested?: string;
+    readonly problem?: string;
+    readonly allowDefaultOverride?: boolean;
+  },
+): { readonly root: FactoryChatProfile | undefined; readonly selectionReason: FactoryChatResolvedProfile["selectionReason"] } => {
+  if (input.requested) {
+    return {
+      root: profiles.find((profile) => profile.id === input.requested),
+      selectionReason: "requested",
+    };
+  }
+  const fallback = profiles.find((profile) => profile.isDefault) ?? profiles[0];
+  const problem = input.problem?.trim();
+  if (!input.allowDefaultOverride || !problem || profiles.length <= 1) {
+    return { root: fallback, selectionReason: "default" };
+  }
+  const ranked = profiles
+    .map((profile) => ({
+      profile,
+      score: scoreProfileForProblem(profile, problem),
+    }))
+    .sort((a, b) => b.score - a.score || a.profile.id.localeCompare(b.profile.id));
+  const best = ranked[0];
+  const fallbackScore = ranked.find((item) => item.profile.id === fallback?.id)?.score ?? Number.NEGATIVE_INFINITY;
+  if (best && best.profile.id !== fallback?.id && best.score >= 18 && best.score >= fallbackScore + 8) {
+    return { root: best.profile, selectionReason: "inferred" };
+  }
+  return { root: fallback, selectionReason: "default" };
+};
+
 const renderObjectivePolicy = (
   profile: FactoryChatProfile,
   objectivePolicy: FactoryChatResolvedObjectivePolicy,
@@ -437,9 +511,19 @@ const renderProfileSoul = (profile: FactoryChatProfile): string | undefined => {
   ].join("\n");
 };
 
-export const repoKeyForRoot = (repoRoot: string): string =>
-  process.env.RECEIPT_REPO_KEY?.trim()
-    || sha256(path.resolve(repoRoot).replace(/\\/g, "/")).slice(0, 12);
+/**
+ * `RECEIPT_REPO_KEY` is a compatibility override for the Receipt runtime's own
+ * repo identity. External target repos must not inherit that key, or their
+ * repo/profile memory scopes collapse into the host Receipt repo namespace.
+ */
+export const repoKeyForRoot = (repoRoot: string): string => {
+  const configuredKey = process.env.RECEIPT_REPO_KEY?.trim();
+  const resolvedRepoRoot = path.resolve(repoRoot);
+  if (configuredKey && configuredRepoKeyRoots().includes(resolvedRepoRoot)) {
+    return configuredKey;
+  }
+  return sha256(resolvedRepoRoot.replace(/\\/g, "/")).slice(0, 12);
+};
 
 export const factoryProfileStream = (repoRoot: string, profileId: string): string =>
   `agents/factory/${repoKeyForRoot(repoRoot)}/${profileId}`;
@@ -506,9 +590,12 @@ export const resolveFactoryChatProfile = async (input: {
     throw new Error(`no factory profiles found under ${ensureProfileDir(profileRoot)}`);
   }
   const requested = input.requestedId?.trim();
-  const root = requested
-    ? profiles.find((profile) => profile.id === requested)
-    : profiles.find((profile) => profile.isDefault) ?? profiles[0];
+  const selected = selectFactoryChatProfile(profiles, {
+    requested,
+    problem: input.problem,
+    allowDefaultOverride: input.allowDefaultOverride,
+  });
+  const root = selected.root;
   if (!root) {
     throw new Error(`unknown factory profile '${requested}'`);
   }
@@ -578,7 +665,7 @@ export const resolveFactoryChatProfile = async (input: {
       childDedupe: root.orchestration?.childDedupe ?? "none",
     },
     objectivePolicy,
-    selectionReason: requested ? "requested" : "default",
+    selectionReason: selected.selectionReason,
     resolvedHash: sha256(JSON.stringify({
       profileId: root.id,
       promptPath,

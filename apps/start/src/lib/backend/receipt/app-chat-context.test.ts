@@ -269,8 +269,52 @@ describe('app chat context projection', () => {
       terminal: true,
     })
     expect(projection?.runs.find((run) => run.runId === runId)?.steps.map((step) => step.summary)).toEqual([
-      'Objective report is ready.',
+      'Tracking Factory objective objective_123.',
+      'Factory objective complete: Top 10 findings are ready.',
     ])
+  })
+
+  it('keeps chat-to-Factory handoff visible before the objective report is ready', () => {
+    const sessionStream = 'apps/start/repo123/app-chat/sessions/thread-1'
+    const projection = projectAppChatContextFromReceipts({
+      sessionStream,
+      updatedAt: 5000,
+      receipts: [
+        {
+          stream: sessionStream,
+          ts: 10,
+          hash: 'hash-user',
+          globalSeq: 1,
+          body: {
+            type: 'problem.set',
+            runId: 'run-original',
+            problem: 'Fix the handoff UI',
+          },
+        },
+        {
+          stream: sessionStream,
+          ts: 20,
+          hash: 'hash-bound',
+          globalSeq: 2,
+          body: {
+            type: 'thread.bound',
+            runId: 'run-original',
+            objectiveId: 'objective_ui',
+            chatId: 'thread-1',
+            reason: 'dispatch_create',
+            created: true,
+          },
+        },
+      ],
+    })
+
+    expect(projection?.bindings.objectiveId).toBe('objective_ui')
+    expect(projection?.runs[0]?.displayStatus).toBe('queued')
+    expect(projection?.runs[0]?.currentStep).toMatchObject({
+      label: 'Factory Created',
+      summary: 'Created Factory objective objective_ui.',
+      state: 'running',
+    })
   })
 
   it('projects objective handoff output even before response.finalized mirror arrives', () => {

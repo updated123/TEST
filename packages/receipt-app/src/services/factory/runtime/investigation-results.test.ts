@@ -3,7 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "bun:test";
 
-import { extractInvestigationHelperEvidence } from "./investigation-results";
+import {
+  extractInvestigationHelperEvidence,
+  isDirectInvestigationEvidenceCommand,
+} from "./investigation-results";
 
 const tempDirs: string[] = [];
 
@@ -18,6 +21,13 @@ afterEach(async () => {
 });
 
 describe("investigation helper evidence extraction", () => {
+  it("classifies bootstrap reads separately from evidence-producing commands", () => {
+    expect(isDirectInvestigationEvidenceCommand("sed -n '1,220p' .receipt/factory/task_06.context.md")).toBe(false);
+    expect(isDirectInvestigationEvidenceCommand("sed -n '1,260p' .receipt/factory/task_06.context-pack.json")).toBe(false);
+    expect(isDirectInvestigationEvidenceCommand("rg -n 'AuthenticationMiddleware|router.GET' server drip -S")).toBe(true);
+    expect(isDirectInvestigationEvidenceCommand("nl -ba server/server.go | sed -n '404,430p'")).toBe(true);
+  });
+
   it("does not treat packet/bootstrap Python probes as direct investigation evidence", async () => {
     const workspacePath = await makeTempWorkspace();
     const stdoutEvent = {
@@ -67,6 +77,57 @@ describe("investigation helper evidence extraction", () => {
     expect(evidence.evidenceRecords).toHaveLength(1);
     expect(evidence.scriptsRun[0]?.status).toBe("ok");
     expect(evidence.scriptsRun[0]?.summary).toContain("123456789012");
+  });
+
+  it("keeps repo inspection commands as direct investigation evidence", async () => {
+    const workspacePath = await makeTempWorkspace();
+    const command = "/usr/bin/zsh -lc \"rg -n 'auth|login|logout' drip server | sed -n '1,80p'\"";
+    const stdoutEvent = {
+      type: "item.completed",
+      item: {
+        type: "command_execution",
+        command,
+        aggregated_output: "drip/api.gen.go:42:router.HandleFunc(\"/tokens\", createToken)\n",
+        exit_code: 0,
+      },
+    };
+
+    const evidence = await extractInvestigationHelperEvidence({
+      workspacePath,
+      telemetry: { stdout: `${JSON.stringify(stdoutEvent)}\n` },
+      objectiveId: "objective_test",
+      taskId: "task_01",
+      strictHelperEvidence: false,
+    });
+
+    expect(evidence.evidenceRecords).toHaveLength(1);
+    expect(evidence.evidenceRecords[0]?.tool_name).toBe("repo_inspection_command");
+    expect(evidence.scriptsRun[0]?.command).toBe(command);
+    expect(evidence.scriptsRun[0]?.summary).toContain("router.HandleFunc");
+  });
+
+  it("does not treat packet context reads as repo evidence", async () => {
+    const workspacePath = await makeTempWorkspace();
+    const stdoutEvent = {
+      type: "item.completed",
+      item: {
+        type: "command_execution",
+        command: "/usr/bin/zsh -lc \"sed -n '1,120p' .receipt/factory/task_01.context.md\"",
+        aggregated_output: "# Factory Task Context Summary\n",
+        exit_code: 0,
+      },
+    };
+
+    const evidence = await extractInvestigationHelperEvidence({
+      workspacePath,
+      telemetry: { stdout: `${JSON.stringify(stdoutEvent)}\n` },
+      objectiveId: "objective_test",
+      taskId: "task_01",
+      strictHelperEvidence: false,
+    });
+
+    expect(evidence.evidenceRecords).toHaveLength(0);
+    expect(evidence.scriptsRun).toHaveLength(0);
   });
 
   it("preserves exact long direct evidence commands", async () => {

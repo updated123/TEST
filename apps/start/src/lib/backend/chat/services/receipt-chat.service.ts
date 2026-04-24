@@ -376,6 +376,15 @@ const formatReceiptProgressEvent = (
         (asString(body.nextRunId)
           ? `Continuing automatically as ${asString(body.nextRunId)}.`
           : 'Continuing automatically.')
+    case 'thread.bound': {
+      const objectiveId = asString(body.objectiveId)
+      const created = body.created === true
+      return objectiveId
+        ? created
+          ? `Factory created objective ${objectiveId}.`
+          : `Factory is tracking objective ${objectiveId}.`
+        : 'Factory accepted the handoff.'
+    }
     case 'profile.handoff': {
       const targetProfileId = asString(body.toProfileId)
       const goal = compactProgressLine(asString(body.goal), 110)?.replace(/[.?!]+$/g, '')
@@ -387,6 +396,16 @@ const formatReceiptProgressEvent = (
             nextJobId ? `queued job ${nextJobId}` : undefined,
           ].filter(Boolean).join('; ') + '.'
         : 'Handed off to another Factory profile; continuing in this thread.'
+    }
+    case 'objective.handoff': {
+      const status = asString(body.status)
+      const objectiveSummary = compactProgressLine(
+        asString(body.summary) ?? asString(body.title),
+        140,
+      )?.replace(/[.?!]+$/g, '')
+      if (status && objectiveSummary) return `Factory objective ${status}: ${objectiveSummary}.`
+      if (objectiveSummary) return `Factory objective update: ${objectiveSummary}.`
+      return 'Factory objective updated.'
     }
     case 'response.finalized':
     case 'problem.set':
@@ -882,6 +901,7 @@ const subscribeToReceiptJobProgress = async (input: {
       .map((runId) => runId?.trim())
       .filter((runId): runId is string => Boolean(runId)),
   )
+  const trackedObjectiveIds = new Set<string>()
 
   const emitSnapshot = async (): Promise<boolean> => {
     const job = await fetchJson<ReceiptJob>({
@@ -923,7 +943,21 @@ const subscribeToReceiptJobProgress = async (input: {
           trackedRunIds.add(nextRunId)
         }
       }
-      if (!runId || !trackedRunIds.has(runId)) continue
+      if (body.type === 'profile.handoff') {
+        const nextRunId = asString(body.nextRunId)
+        const objectiveId = asString(body.objectiveId)
+        if (runId && trackedRunIds.has(runId)) {
+          if (nextRunId) trackedRunIds.add(nextRunId)
+          if (objectiveId) trackedObjectiveIds.add(objectiveId)
+        }
+      }
+
+      const objectiveId = asString(body.objectiveId)
+      const runIsTracked = Boolean(runId && trackedRunIds.has(runId))
+      const objectiveIsTracked = Boolean(objectiveId && trackedObjectiveIds.has(objectiveId))
+      if (!runIsTracked && !objectiveIsTracked) continue
+      if (runId) trackedRunIds.add(runId)
+      if (objectiveId) trackedObjectiveIds.add(objectiveId)
 
       const summary = formatReceiptProgressEvent(body)
       if (!summary || summary === lastSummary) continue
@@ -1415,6 +1449,7 @@ export const __receiptChatInternals = {
   buildReceiptProblem,
   describeEc2Instances,
   formatReceiptJobFailureResponse,
+  formatReceiptProgressEvent,
   formatInventoryRowsMarkdown,
   listS3Buckets,
   resolveReceiptFinalResponse,

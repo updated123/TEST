@@ -80,6 +80,10 @@ import {
   loadFactoryHelperContext,
 } from "../../factory-helper-catalog";
 import {
+  buildFactoryContinuationPrompt,
+  buildFactoryInterventionGuidance,
+} from "../objective-continuation";
+import {
   scanFactoryCloudExecutionContext,
   type FactoryCloudExecutionContext,
 } from "../../factory-cloud-context";
@@ -162,6 +166,7 @@ import {
   buildInvestigationReport,
   extractInvestigationHelperEvidence,
   hasHelperEvidence,
+  isDirectInvestigationEvidenceCommand,
   synthesizeInvestigationSemanticResult,
   type FactoryInvestigationHelperEvidence,
 } from "./investigation-results";
@@ -189,6 +194,7 @@ import {
   readPersistedObjectiveAuditMetadata,
 } from "../objective-audit-artifacts";
 import {
+  factoryRepoSharedMemoryScope,
   buildIntegrationFilePaths,
   buildTaskFilePaths,
   buildTaskMemoryScopes,
@@ -261,6 +267,12 @@ import {
   liveExecutionSnapshotForJobs,
   liveJobStaleAt,
 } from "../live-jobs";
+import {
+  emitFactoryJobProgress,
+  factoryProgressFromCodexUpdate,
+  normalizeFactoryLiveProgressPhase,
+  summarizeFactoryLiveProgressPayload,
+} from "../live-progress";
 import { reactFactoryObjective } from "../objective/reactor";
 import { planTaskResult } from "../planner";
 import {
@@ -335,6 +347,35 @@ const clipText = (value: string | undefined, max = 280): string | undefined => {
   const trimmed = trimmedString(value);
   if (!trimmed) return undefined;
   return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
+};
+
+type FactoryLiveProgressSnapshotFields = Pick<
+  FactoryLiveOutputSnapshot,
+  "summary" | "progressPhase" | "progressEventType" | "progressAt" | "progressDetail"
+>;
+
+const liveProgressSnapshotFromResult = (
+  result: Readonly<Record<string, unknown>> | undefined,
+): FactoryLiveProgressSnapshotFields => {
+  if (!result) return {};
+  const phase = normalizeFactoryLiveProgressPhase(result.phase);
+  const summary = summarizeFactoryLiveProgressPayload({
+    summary: optionalTrimmedString(result.summary),
+    phase,
+    eventType: result.eventType,
+  });
+  const eventType = optionalTrimmedString(result.eventType);
+  const detail = optionalTrimmedString(result.detail);
+  const progressAt = typeof result.progressAt === "number" && Number.isFinite(result.progressAt)
+    ? result.progressAt
+    : undefined;
+  return {
+    ...(summary ? { summary } : {}),
+    ...(phase ? { progressPhase: phase } : {}),
+    ...(eventType ? { progressEventType: eventType } : {}),
+    ...(typeof progressAt === "number" ? { progressAt } : {}),
+    ...(detail ? { progressDetail: clipText(detail, 240) } : {}),
+  };
 };
 const tailText = (value: string, maxChars: number): string =>
   value.length <= maxChars ? value.trimEnd() : `…${value.slice(value.length - maxChars).trimEnd()}`;
@@ -980,7 +1021,7 @@ export class FactoryService {
     sharedArtifactRefs: ReadonlyArray<GraphRef>,
   ): FactoryContextSources {
     return {
-      repoSharedMemoryScope: "factory/repo/shared",
+      repoSharedMemoryScope: factoryRepoSharedMemoryScope(repoKeyForRoot(this.git.repoRoot)),
       objectiveMemoryScope: `factory/objectives/${state.objectiveId}`,
       integrationMemoryScope: `factory/objectives/${state.objectiveId}/integration`,
       profileSkillRefs: this.objectiveProfileForState(state).selectedSkills,
@@ -1026,7 +1067,10 @@ export class FactoryService {
       readonly taskPhase?: FactoryTaskExecutionPhase;
     },
   ): FactoryObjectiveContractRecord {
-    const synthOnlyInvestigation = state.objectiveMode === "investigation" && opts?.taskPhase === "synthesizing";
+    const investigationRequiresExplicitChecks =
+      state.objectiveMode === "investigation"
+      && state.checksSource === "explicit"
+      && opts?.taskPhase !== "synthesizing";
     return {
       acceptanceCriteria: planningReceipt.acceptanceCriteria,
       allowedScope: [
@@ -1039,11 +1083,9 @@ export class FactoryService {
         "Do not broaden into unrelated refactors, formatting churn, or side quests outside the current objective.",
         "Do not claim downstream follow-up work as completed when it is only noted for handoff.",
       ],
-      requiredChecks: synthOnlyInvestigation
-        ? []
-        : state.objectiveMode === "investigation"
-          ? state.checks
-          : state.checks.length > 0 ? state.checks : planningReceipt.validationPlan,
+      requiredChecks: state.objectiveMode === "investigation"
+        ? investigationRequiresExplicitChecks ? state.checks : []
+        : state.checks.length > 0 ? state.checks : planningReceipt.validationPlan,
       proofExpectation: state.objectiveMode === "investigation"
         ? "Return concrete evidence and a clear conclusion with any uncertainty called out."
         : "Return concrete changed files, validation evidence, and no unresolved delivery work in completion.remaining.",
@@ -1223,11 +1265,19 @@ export class FactoryService {
     ];
   }
 
-  private async resolveObjectiveProfileSnapshot(profileId?: string): Promise<FactoryObjectiveProfileSnapshot> {
+  private async resolveObjectiveProfileSnapshot(
+    profileId?: string,
+    opts?: {
+      readonly problem?: string;
+      readonly allowDefaultOverride?: boolean;
+    },
+  ): Promise<FactoryObjectiveProfileSnapshot> {
     const resolved = await resolveFactoryChatProfile({
       repoRoot: this.git.repoRoot,
       profileRoot: this.profileRoot,
       requestedId: profileId,
+      problem: opts?.problem,
+      allowDefaultOverride: opts?.allowDefaultOverride,
     });
     const objectivePolicy = resolved.objectivePolicy;
     const allowedWorkerTypes = objectivePolicy.allowedWorkerTypes.map((workerType) => normalizeWorkerType(workerType));
@@ -1370,7 +1420,10 @@ export class FactoryService {
         `auto-fix objective limit reached (${MAX_OPEN_AUTO_FIX_OBJECTIVES} open objectives)`,
       );
     }
-    const profile = await this.resolveObjectiveProfileSnapshot(input.profileId);
+    const profile = await this.resolveObjectiveProfileSnapshot(input.profileId, {
+      problem: prompt,
+      allowDefaultOverride: !input.profileId,
+    });
     const objectiveMode = normalizeObjectiveModeInput(
       input.objectiveMode,
       profile.objectivePolicy.defaultObjectiveMode,
@@ -1655,6 +1708,20 @@ export class FactoryService {
       const codexJob = await this.queue.getJob(monitorPayload.codexJobId);
       if (!codexJob || isTerminalQueueJobStatus(codexJob.status)) {
         return { status: "codex_job_completed", checkpoints: checkpoint };
+      }
+      const codexInterruptionKind = this.taskInterruptionKindForJob(codexJob);
+      const codexStaleAt = liveJobStaleAt(codexJob);
+      const codexRecoverable =
+        codexInterruptionKind === "child_exit"
+        || codexInterruptionKind === "stall"
+        || codexInterruptionKind === "timeout"
+        || (typeof codexStaleAt === "number" && codexStaleAt <= Date.now());
+      if (codexRecoverable && await this.recoverPersistedStaleTaskResult(codexJob)) {
+        return {
+          status: "recovered_task_result",
+          checkpoints: checkpoint,
+          interruptionKind: codexInterruptionKind,
+        };
       }
 
       if (await control.shouldAbort()) {
@@ -1941,6 +2008,7 @@ export class FactoryService {
         ? await readTaskEvidenceContents(task.workspacePath, artifactActivity ?? [])
         : undefined;
       const handoffPhase = resolveHandoffPhase(task.executionPhase, active, evidenceContents);
+      const progress = liveProgressSnapshotFromResult(task.job?.result);
       return {
         objectiveId,
         focusKind,
@@ -1949,7 +2017,11 @@ export class FactoryService {
         status: displayStatus,
         active,
         handoffPhase,
-        summary: task.latestSummary ?? task.candidate?.summary ?? task.lastMessage ?? task.stderrTail ?? task.stdoutTail ?? task.artifactSummary,
+        summary: progress.summary ?? task.latestSummary ?? task.candidate?.summary ?? task.lastMessage ?? task.stderrTail ?? task.stdoutTail ?? task.artifactSummary,
+        progressPhase: progress.progressPhase,
+        progressEventType: progress.progressEventType,
+        progressAt: progress.progressAt,
+        progressDetail: progress.progressDetail,
         taskId: task.taskId,
         candidateId: task.candidateId,
         jobId: task.jobId,
@@ -1970,6 +2042,7 @@ export class FactoryService {
     }
 
     const result = isRecord(job.result) ? job.result : undefined;
+    const progress = liveProgressSnapshotFromResult(result);
     const payloadKind = optionalTrimmedString(payload.kind);
     const summary = optionalTrimmedString(result?.summary)
       ?? optionalTrimmedString(result?.message)
@@ -2028,7 +2101,11 @@ export class FactoryService {
       status: displayStatus,
       active,
       handoffPhase,
-      summary: artifactSummary ?? lastMessage ?? stderrTail ?? stdoutTail ?? summary,
+      summary: progress.summary ?? artifactSummary ?? lastMessage ?? stderrTail ?? stdoutTail ?? summary,
+      progressPhase: progress.progressPhase,
+      progressEventType: progress.progressEventType,
+      progressAt: progress.progressAt,
+      progressDetail: progress.progressDetail,
       taskId,
       candidateId,
       jobId: job.id,
@@ -2062,14 +2139,29 @@ export class FactoryService {
     });
   }
 
-  async addObjectiveNote(objectiveId: string, message: string): Promise<void> {
-    await this.getObjectiveState(objectiveId);
+  async addObjectiveNote(
+    objectiveId: string,
+    message: string,
+    opts?: {
+      readonly interventionAction?: "react" | "steer" | "follow_up";
+    },
+  ): Promise<void> {
+    const state = await this.getObjectiveState(objectiveId);
     const normalized = message.trim();
     if (!normalized) return;
+    const enriched = opts?.interventionAction
+      ? buildFactoryInterventionGuidance({
+          action: opts.interventionAction,
+          message: normalized,
+          originalTitle: state.title,
+          originalPrompt: state.prompt,
+          objectiveMode: state.objectiveMode,
+        })
+      : normalized;
     await this.emitObjective(objectiveId, {
       type: "objective.operator.noted",
       objectiveId,
-      message: normalized,
+      message: enriched,
       notedAt: Date.now(),
     });
   }
@@ -2079,18 +2171,25 @@ export class FactoryService {
     this.assertObjectiveProfileDispatchActionAllowed(this.objectiveProfileForState(state), "react");
     const normalized = optionalTrimmedString(message);
     if (normalized && this.isObjectiveContinuationBoundary(state)) {
+      const prompt = buildFactoryContinuationPrompt({
+        originalTitle: state.title,
+        originalPrompt: state.prompt,
+        followUpPrompt: normalized,
+      });
       return this.createObjective({
         title: clipText(normalized, 96) ?? "Factory objective",
-        prompt: normalized,
+        prompt,
         baseHash: state.baseHash,
         objectiveMode: state.objectiveMode,
         severity: state.severity,
         checks: state.checks,
         channel: state.channel,
-        profileId: state.profile.rootProfileId,
+        profileId: state.profile.rootProfileId === DEFAULT_FACTORY_OBJECTIVE_PROFILE.rootProfileId
+          ? undefined
+          : state.profile.rootProfileId,
       });
     }
-    if (normalized) await this.addObjectiveNote(objectiveId, normalized);
+    if (normalized) await this.addObjectiveNote(objectiveId, normalized, { interventionAction: "react" });
     await this.reactObjective(objectiveId);
     return this.getObjective(objectiveId);
   }
@@ -2204,11 +2303,13 @@ export class FactoryService {
   ): Promise<FactoryQueuedJobCommand> {
     const normalized = optionalTrimmedString(message);
     if (!normalized) throw new FactoryServiceError(400, "steer message required");
+    const enriched = await this.enrichJobInterventionGuidance(jobId, "steer", normalized);
     return this.queueJobCommand(jobId, {
       command: "steer",
       payload: {
-        message: normalized,
-        problem: normalized,
+        message: enriched,
+        problem: enriched,
+        originalMessage: normalized,
       },
       by,
     });
@@ -2221,11 +2322,13 @@ export class FactoryService {
   ): Promise<FactoryQueuedJobCommand> {
     const normalized = optionalTrimmedString(message);
     if (!normalized) throw new FactoryServiceError(400, "follow-up message required");
+    const enriched = await this.enrichJobInterventionGuidance(jobId, "follow_up", normalized);
     return this.queueJobCommand(jobId, {
       command: "follow_up",
       payload: {
-        message: normalized,
-        note: normalized,
+        message: enriched,
+        note: enriched,
+        originalMessage: normalized,
       },
       by,
     });
@@ -2574,6 +2677,26 @@ export class FactoryService {
       job: await this.queue.getJob(jobId) ?? existing,
       command,
     };
+  }
+
+  private async enrichJobInterventionGuidance(
+    jobId: string,
+    action: "steer" | "follow_up",
+    message: string,
+  ): Promise<string> {
+    const job = await this.queue.getJob(jobId);
+    if (!job) throw new FactoryServiceError(404, "job not found");
+    const objectiveId = objectiveIdForQueueJob(job);
+    const state = objectiveId
+      ? await this.getObjectiveState(objectiveId).catch(() => undefined)
+      : undefined;
+    return buildFactoryInterventionGuidance({
+      action,
+      message,
+      originalTitle: state?.title,
+      originalPrompt: state?.prompt,
+      objectiveMode: state?.objectiveMode,
+    });
   }
 
   private objectiveElapsedMinutes(state: FactoryState, now = Date.now()): number {
@@ -3763,6 +3886,13 @@ export class FactoryService {
         return false;
       case "recommend_enter_synthesizing": {
         const guidance = this.synthesizeNowGuidance(recommendation.recommendation.reason);
+        const enrichedGuidance = buildFactoryInterventionGuidance({
+          action: "follow_up",
+          message: guidance,
+          originalTitle: state.title,
+          originalPrompt: state.prompt,
+          objectiveMode: state.objectiveMode,
+        });
         if (task.jobId) {
           await this.queueJobFollowUp(task.jobId, guidance, "factory.control").catch(() => undefined);
         }
@@ -3776,7 +3906,7 @@ export class FactoryService {
           {
             type: "objective.operator.noted",
             objectiveId: state.objectiveId,
-            message: guidance,
+            message: enrichedGuidance,
             notedAt: Date.now(),
           },
         ], basedOn);
@@ -3792,6 +3922,13 @@ export class FactoryService {
         return true;
       }
       case "recommend_steer": {
+        const enrichedGuidance = buildFactoryInterventionGuidance({
+          action: "steer",
+          message: recommendation.recommendation.guidance,
+          originalTitle: state.title,
+          originalPrompt: state.prompt,
+          objectiveMode: state.objectiveMode,
+        });
         if (taskExecutionPhaseAtLeast(task, "evidence_ready")) {
           return this.applyMonitorRecommendation(state, {
             ...recommendation,
@@ -3815,12 +3952,12 @@ export class FactoryService {
           {
             type: "objective.operator.noted",
             objectiveId: state.objectiveId,
-            message: recommendation.recommendation.guidance,
+            message: enrichedGuidance,
             notedAt: Date.now(),
           },
         ], basedOn);
         const refreshed = await this.getObjectiveState(state.objectiveId);
-        await this.emitFollowUpTaskFromLatestNote(refreshed, recommendation.recommendation.guidance);
+        await this.emitFollowUpTaskFromLatestNote(refreshed, enrichedGuidance);
         await this.emitObjective(state.objectiveId, {
           type: "monitor.recommendation.consumed",
           objectiveId: state.objectiveId,
@@ -4291,12 +4428,6 @@ export class FactoryService {
             ) {
               observedCommandCount += 1;
             }
-            await control?.activityController?.heartbeat({
-              progressAt: update.progressAt,
-              eventType: update.eventType,
-              summary: update.summary,
-              commandCount: observedCommandCount,
-            }).catch(() => undefined);
             if (
               update.eventType === "item.completed"
               || update.eventType === "item.failed"
@@ -4311,7 +4442,14 @@ export class FactoryService {
                 },
               ).catch(() => undefined);
             }
-            await control?.onProgress?.(update);
+            await emitFactoryJobProgress(
+              control,
+              factoryProgressFromCodexUpdate(update, {
+                workspaceId: parsed.workspaceId,
+                candidateId: parsed.candidateId,
+                commandCount: observedCommandCount,
+              }),
+            );
           },
           onChildSpawn: async (update) => {
             await control?.activityController?.heartbeat({
@@ -5316,7 +5454,7 @@ export class FactoryService {
           taskId: payload.taskId,
           alignment: deliveryAlignment,
           contract: deliveryContract,
-        }));
+        }), { interventionAction: "react" });
       }
     }
     if (failedCheck) {
@@ -6928,10 +7066,12 @@ export class FactoryService {
     await fs.mkdir(path.join(path.dirname(files.manifestPath), "evidence"), { recursive: true });
     await fs.rm(files.resultPath, { force: true });
     const repoSkillPaths = await this.collectWorkerRepoSkillPaths(workerProfile);
-    const memoryScopes = buildTaskMemoryScopes(state, task, candidateId, taskPrompt);
+    const repoSharedMemoryScope = factoryRepoSharedMemoryScope(repoKeyForRoot(this.git.repoRoot));
+    const memoryScopes = buildTaskMemoryScopes(state, task, candidateId, taskPrompt, repoSharedMemoryScope);
     const contextPack = await buildFactoryTaskContextPack({
       runtime: this.runtime,
       memoryTools: this.memoryTools,
+      dataDir: this.dataDir,
       profileRoot: this.profileRoot,
       latestTaskCandidate: (inputState, taskId) => this.latestTaskCandidate(inputState, taskId),
       objectiveContractForState: (inputState, planning) => this.objectiveContractForState(inputState, planning, {
@@ -8006,6 +8146,8 @@ export class FactoryService {
     const rawSemanticConclusion = trimmedString(
       typeof rawResult.conclusion === "string" ? rawResult.conclusion : undefined,
     );
+    const rawScriptsRun = normalizeExecutionScriptsRun(rawResult.scriptsRun)
+      .filter((item) => isDirectInvestigationEvidenceCommand(item.command));
     const artifactIssues = await this.detectArtifactIssues(payload.workspacePath, helperArtifacts);
     let outcome: FactoryTaskResultOutcome = semantic.status === "blocked"
       ? "blocked"
@@ -8043,16 +8185,29 @@ export class FactoryService {
             ...legacyReport.scriptsRun,
             ...baseReport.scriptsRun.filter((item) =>
               !legacyReport.scriptsRun.some((existing) => existing.command === item.command)),
+            ...rawScriptsRun.filter((item) =>
+              !legacyReport.scriptsRun.some((existing) => existing.command === item.command)
+              && !baseReport.scriptsRun.some((existing) => existing.command === item.command)),
           ],
           disagreements: [...new Set([...legacyReport.disagreements, ...baseReport.disagreements])],
           nextSteps: [...new Set([...legacyReport.nextSteps, ...baseReport.nextSteps])],
         }
       : baseReport;
+    const reportWithRawScripts: FactoryInvestigationReport = legacyReport
+      ? report
+      : {
+          ...report,
+          scriptsRun: [
+            ...report.scriptsRun,
+            ...rawScriptsRun.filter((item) =>
+              !report.scriptsRun.some((existing) => existing.command === item.command)),
+          ],
+        };
     const completion = buildDefaultTaskCompletion({
       summary: semantic.conclusion,
       workerArtifacts: helperArtifacts,
-      scriptsRun: report.scriptsRun,
-      report,
+      scriptsRun: reportWithRawScripts.scriptsRun,
+      report: reportWithRawScripts,
     });
     const normalizedCompletion = normalizeTaskCompletionRecord(rawResult.completion, completion);
     const requiresStrictInvestigationEvidence = payload.profile.rootProfileId === "infrastructure" && (
@@ -8067,10 +8222,10 @@ export class FactoryService {
       objectiveMode: "investigation",
       outcome,
       completion: normalizedCompletion,
-      scriptsRun: report.scriptsRun,
+      scriptsRun: reportWithRawScripts.scriptsRun,
       hasStructuredReport: true,
-      reportIncludesEvidenceRecords: Boolean(report.evidenceRecords?.length),
-      reportEvidenceRecords: report.evidenceRecords,
+      reportIncludesEvidenceRecords: Boolean(reportWithRawScripts.evidenceRecords?.length),
+      reportEvidenceRecords: reportWithRawScripts.evidenceRecords,
       requireStructuredEvidenceRecords: requiresStrictInvestigationEvidence,
       requireInvestigationScriptsRun: requiresStrictInvestigationEvidence,
     });
@@ -8114,7 +8269,7 @@ export class FactoryService {
       payload,
       task.prompt,
       {
-        report,
+        report: reportWithRawScripts,
         artifacts: helperArtifacts,
         summary: semantic.conclusion,
         observations: semantic.uncertainties,
@@ -8127,7 +8282,7 @@ export class FactoryService {
       objectiveId: payload.objectiveId,
       taskId: payload.taskId,
       candidateId: payload.candidateId,
-      report,
+      report: reportWithRawScripts,
       executionState: finalizedEvidenceState,
       artifactPaths: helperArtifacts.flatMap((item) => {
         const rawPath = optionalTrimmedString(item.path);
@@ -8141,7 +8296,7 @@ export class FactoryService {
       updatedAt: completedAt,
     });
     const canonicalReport: FactoryInvestigationReport = {
-      ...report,
+      ...reportWithRawScripts,
       evidenceRecords: canonicalEvidenceBundle.evidence_records,
       scriptsRun: canonicalEvidenceBundle.scripts_run,
     };
@@ -8152,7 +8307,7 @@ export class FactoryService {
       evidenceBundle: fileRef(canonicalEvidenceBundlePath, "task evidence bundle"),
       ...(committed ? { commit: commitRef(committed.hash, "evidence commit") } : {}),
     } satisfies Readonly<Record<string, GraphRef>>;
-    const handoffConclusion = rawSemanticConclusion ?? semantic.conclusion;
+    const handoffConclusion = semantic.answer ?? rawSemanticConclusion ?? semantic.conclusion;
     const handoffLines = [
       handoffConclusion,
       ...(semantic.findings.length > 0

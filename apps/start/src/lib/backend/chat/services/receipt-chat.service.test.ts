@@ -120,6 +120,28 @@ describe('ReceiptChatService internals', () => {
     ).toMatch(/^repos\/[^/]+\/profiles\/operator$/)
   })
 
+  it('formats Factory handoff progress as user-safe status text', () => {
+    expect(
+      __receiptChatInternals.formatReceiptProgressEvent({
+        type: 'thread.bound',
+        runId: 'run-1',
+        objectiveId: 'objective_ui',
+        created: true,
+      }),
+    ).toBe('Factory created objective objective_ui.')
+
+    expect(
+      __receiptChatInternals.formatReceiptProgressEvent({
+        type: 'objective.handoff',
+        runId: 'run_objective_handoff_objective_ui_handoff_1',
+        objectiveId: 'objective_ui',
+        title: 'Handoff UI',
+        status: 'completed',
+        summary: 'Final report is ready.',
+      }),
+    ).toBe('Factory objective completed: Final report is ready.')
+  })
+
   it('formats Receipt runtime failures as assistant-visible responses', () => {
     const response = __receiptChatInternals.formatReceiptJobFailureResponse({
       id: 'job-failed',

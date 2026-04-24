@@ -39,11 +39,16 @@ export type CodexRunInput = {
 
 export type CodexProgressUpdate = {
   readonly status: "running";
+  readonly phase?: string;
   readonly summary?: string;
+  readonly detail?: string;
   readonly lastMessage?: string;
   readonly stdoutTail?: string;
   readonly stderrTail?: string;
   readonly tokensUsed?: number;
+  readonly commandCount?: number;
+  readonly workspaceId?: string;
+  readonly candidateId?: string;
   readonly progressAt: number;
   readonly eventType?: string;
 };
@@ -406,7 +411,7 @@ const summarizeCodexItem = (
   return {};
 };
 
-const progressFromCodexJsonEvent = (
+export const progressFromCodexJsonEvent = (
   event: Record<string, unknown>,
   now = Date.now(),
 ): CodexProgressUpdate | undefined => {
