@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 
-import { loadFactoryHelperContext } from "../../src/services/factory-helper-catalog";
+import {
+  classifyFactoryEvidenceShapes,
+  loadFactoryHelperContext,
+} from "../../src/services/factory-helper-catalog";
 
 test("factory helper catalog: exposure prompts prioritize exposure helpers over generic cost helpers", async () => {
   const context = await loadFactoryHelperContext({
@@ -48,4 +51,22 @@ test("factory helper catalog: RDS alarm prompts include alarm summary instead of
   expect(context?.selectedHelpers.some((helper) => helper.id === "aws_resource_inventory")).toBe(true);
   expect(context?.selectedHelpers.some((helper) => helper.id === "aws_alarm_summary")).toBe(true);
   expect(context?.selectedHelpers.some((helper) => helper.id === "aws_internet_exposure_inventory")).toBe(false);
+});
+
+test("factory helper catalog: performance prompts prioritize CloudWatch metric probe over generic inventory", async () => {
+  const context = await loadFactoryHelperContext({
+    profileRoot: process.cwd(),
+    provider: "aws",
+    objectiveTitle: "AWS app performance probe",
+    objectivePrompt: "Probe performance improvements in my AWS apps. Look for latency, memory pressure, CPU saturation, throttles, and p95/p99 duration signals before broad inventory.",
+    taskTitle: "Performance evidence collection",
+    taskPrompt: "Collect direct high-signal CloudWatch metrics for likely app workloads.",
+    domain: "infrastructure",
+  });
+
+  expect(classifyFactoryEvidenceShapes("why is my AWS app slow and where is latency coming from?")).toContain("time_series_metrics");
+  expect(context?.selectedHelpers[0]?.id).toBe("aws_cloudwatch_metric_probe");
+  expect(context?.selectedHelpers[0]?.evidenceShapes).toContain("time_series_metrics");
+  expect(context?.selectedHelpers.find((helper) => helper.id === "aws_resource_inventory")?.score ?? 0)
+    .toBeLessThan(context?.selectedHelpers[0]?.score ?? 0);
 });

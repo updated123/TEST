@@ -118,4 +118,38 @@ describe("Factory chat tool finalization", () => {
     expect(text).toContain("`job_test`");
     expect(text).toContain("`objective_test`");
   });
+
+  it("preserves app chat context when rendering a profile handoff problem", () => {
+    const originalProblem = [
+      "You are handling a Receipt app chat turn.",
+      "Thread: chat_test",
+      "",
+      "Recent app chat context, oldest to newest:",
+      "Assistant: Next step:",
+      "- Cost leak check",
+      "- Security oddities",
+      "- Resilience gaps",
+      "",
+      "User request:",
+      "do all 3 from next step",
+    ].join("\n");
+    const text = __factoryChatToolsInternals.renderProfileHandoffProblem({
+      fromProfileId: "generalist",
+      toProfileId: "infrastructure",
+      reason: "AWS follow-up work belongs to infrastructure.",
+      goal: "do all 3 from next step",
+      currentState: "The user selected all three prior next-step checks.",
+      doneWhen: "Infrastructure runs the checks and answers with findings.",
+      evidence: [],
+      blockers: [],
+      originalProblem,
+    });
+
+    expect(text).toContain("User request:\ndo all 3 from next step");
+    expect(text).toContain("Recent app chat context, oldest to newest:");
+    expect(text).toContain("Cost leak check");
+    expect(text).toContain("Security oddities");
+    expect(text).toContain("Resilience gaps");
+    expect(text.indexOf("Handoff context:")).toBeLessThan(text.indexOf("Recent app chat context"));
+  });
 });

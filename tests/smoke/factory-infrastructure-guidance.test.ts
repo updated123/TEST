@@ -53,6 +53,12 @@ test("factory infrastructure guidance: execution guidance allows partial progres
     "Only rerun a helper or switch helpers to fix a concrete scope, auth, parsing, or redaction issue. Do not keep iterating once you already have a valid finding.",
   );
   expect(guidance).toContain(
+    "For performance or optimization prompts, start with 3-5 direct high-signal measurements for the likely top services and production region before doing broad inventory: latency percentiles, errors/throttles, CPU/memory saturation, desired-vs-running counts, and recent restart or 5xx signals.",
+  );
+  expect(guidance).toContain(
+    "For AWS performance work, prefer CloudWatch metric-data queries scoped to the active production region and named Lambda/ECS/API/ALB resources before expanding to all-region resource inventory.",
+  );
+  expect(guidance).toContain(
     "Never print or persist raw secret, token, password, API key, or credential values in stdout, stderr, artifacts, or the final JSON. Report presence, source, and impact, but redact the value itself.",
   );
 });

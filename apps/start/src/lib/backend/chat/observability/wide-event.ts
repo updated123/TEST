@@ -69,6 +69,7 @@ export type ChatRequestWideEvent = {
   }
   thread: {
     threadId?: string
+    objectiveId?: string
     createIfMissing?: boolean
     expectedBranchVersion?: number
     actualBranchVersion?: number

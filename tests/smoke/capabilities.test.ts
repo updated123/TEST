@@ -193,10 +193,13 @@ test("session.search and session.read expose projected transcript recall", async
 
     const search = await registry.execute("session.search", { query: "docker staging postgres" });
     const read = await registry.execute("session.read", {});
+    const threadAliasRead = await registry.execute("receipt.thread.inspect", { threadId: "chat_search" });
 
     expect(search.output).toContain("Docker image");
     expect(read.output).toContain("Deploy the Docker image to staging.");
     expect(read.output).toContain("PostgreSQL");
+    expect(threadAliasRead.output).toContain("Deploy the Docker image to staging.");
+    expect(threadAliasRead.output).toContain("PostgreSQL");
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
     await fs.rm(repoRoot, { recursive: true, force: true });

@@ -1,3 +1,4 @@
+import type { UIMessage } from 'ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { __receiptChatInternals } from './receipt-chat.service'
 
@@ -96,6 +97,64 @@ describe('ReceiptChatService internals', () => {
     ).toContain('do not start Factory objectives')
   })
 
+  it('includes recent visible app context for short follow-up turns', () => {
+    const messages: UIMessage[] = [
+      {
+        id: 'user-1',
+        role: 'user',
+        parts: [{ type: 'text', text: 'tell me something hidden about AWS' }],
+      },
+      {
+        id: 'assistant-1',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'text',
+            text: [
+              'Hidden fact: S3 public exposure is clean.',
+              '',
+              'Next step:',
+              '- Cost leak check: unused EBS volumes, idle NAT Gateways, old snapshots.',
+              '- Security oddities: IAM users with old access keys, roles with AdministratorAccess, permissive security groups.',
+              '- Resilience gaps: unencrypted RDS/EBS, missing backups, single-AZ critical services.',
+            ].join('\n'),
+          },
+        ],
+      },
+      {
+        id: 'user-2',
+        role: 'user',
+        parts: [{ type: 'text', text: 'do all 3 from next step' }],
+      },
+    ]
+
+    const problem = __receiptChatInternals.buildReceiptProblem({
+      threadId: 'thread-test',
+      userText: 'do all 3 from next step',
+      messages,
+    })
+    const beforeLatestRequest = problem.split('\nUser request:\n')[0] ?? ''
+
+    expect(problem).toContain('Recent app chat context, oldest to newest:')
+    expect(problem).toContain('Cost leak check')
+    expect(problem).toContain('Security oddities')
+    expect(problem).toContain('Resilience gaps')
+    expect(beforeLatestRequest).not.toContain('do all 3 from next step')
+    expect(problem.endsWith('do all 3 from next step')).toBe(true)
+  })
+
+  it('includes the bound objective in Receipt prompts for follow-up turns', () => {
+    const problem = __receiptChatInternals.buildReceiptProblem({
+      threadId: 'thread-test',
+      objectiveId: 'objective_cost_audit',
+      userText: 'continue',
+    })
+
+    expect(problem).toContain('Thread: thread-test')
+    expect(problem).toContain('Bound objective: objective_cost_audit')
+    expect(problem.endsWith('continue')).toBe(true)
+  })
+
   it('defaults /api/chat Factory runs to the generalist profile without UI profile input', () => {
     const originalProfile = process.env.RECEIPT_APP_CHAT_PROFILE_ID
     const originalFallbackProfile = process.env.RECEIPT_FACTORY_CHAT_PROFILE_ID
@@ -112,12 +171,53 @@ describe('ReceiptChatService internals', () => {
     }
   })
 
-  it('derives the Factory chat memory scope from the resolved profile id', () => {
-    expect(
-      __receiptChatInternals.resolveReceiptFactoryProfileMemoryScope(
-        'operator',
-      ),
-    ).toMatch(/^repos\/[^/]+\/profiles\/operator$/)
+  it('lets Factory resolve chat memory from the effective objective context', () => {
+    expect(__receiptChatInternals.resolveReceiptFactoryChatMemoryScope()).toBe(
+      'factory-chat:auto',
+    )
+  })
+
+  it('builds objective-bound Factory chat jobs with auto memory scope', () => {
+    const payload = __receiptChatInternals.buildReceiptFactoryChatJobPayload({
+      requestId: 'run-follow-up',
+      sessionStream: 'session-follow-up',
+      factoryProfileId: 'operator',
+      threadId: 'thread-follow-up',
+      objectiveId: 'objective-cost-audit',
+      userText: 'do all 3 from next step',
+      messages: [
+        {
+          id: 'user-1',
+          role: 'user',
+          parts: [{ type: 'text', text: 'tell me something hidden about AWS' }],
+        },
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'text',
+              text: 'Next step: Cost leak check, security oddities, resilience gaps.',
+            },
+          ],
+        },
+      ],
+    })
+
+    expect(payload).toMatchObject({
+      jobId: 'run-follow-up',
+      lane: 'chat',
+      sessionKey: 'factory-chat:session-follow-up',
+      stream: 'session-follow-up',
+      profileId: 'operator',
+      chatId: 'thread-follow-up',
+      objectiveId: 'objective-cost-audit',
+      config: {
+        memoryScope: 'factory-chat:auto',
+      },
+    })
+    expect(payload.problem).toContain('Bound objective: objective-cost-audit')
+    expect(payload.problem).toContain('Next step: Cost leak check')
   })
 
   it('formats Factory handoff progress as user-safe status text', () => {
@@ -196,11 +296,29 @@ describe('ReceiptChatService internals', () => {
     expect(
       __receiptChatInternals.summarizeReceiptFactoryObjectiveProgress({
         objectiveId: 'objective-ui',
+        status: 'blocked',
+        summary: 'AWS denied events:ListRules, so schedule evidence is incomplete.',
+        active: false,
+      }),
+    ).toBe(
+      'Factory objective blocked: AWS denied events:ListRules, so schedule evidence is incomplete.',
+    )
+
+    expect(
+      __receiptChatInternals.summarizeReceiptFactoryObjectiveProgress({
+        objectiveId: 'objective-ui',
         status: 'completed',
         summary: 'Network topology diagram is ready.',
         active: false,
       }),
     ).toBe('Factory objective completed: Network topology diagram is ready.')
+
+    expect(
+      __receiptChatInternals.receiptProgressTone({
+        id: 'objective-ui',
+        status: 'blocked',
+      }),
+    ).toBe('error')
 
     expect(
       __receiptChatInternals.formatReceiptObjectiveHeartbeat({

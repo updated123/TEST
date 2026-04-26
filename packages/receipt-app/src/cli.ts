@@ -1,11 +1,21 @@
 #!/usr/bin/env bun
 
-import { runCliCommand } from "./cli/commands";
-import { ROOT } from "./cli/runtime";
-import { isInteractiveTerminal, parseArgs, printUsage } from "./cli/shared";
-import { handleFactoryCommand } from "./factory-cli/commands";
+import { loadReceiptCliEnv } from "./cli/env";
+
+loadReceiptCliEnv();
 
 const main = async (): Promise<void> => {
+  const [
+    { runCliCommand },
+    { ROOT },
+    { isInteractiveTerminal, parseArgs, printUsage },
+    { handleFactoryCommand },
+  ] = await Promise.all([
+    import("./cli/commands"),
+    import("./cli/runtime"),
+    import("./cli/shared"),
+    import("./factory-cli/commands"),
+  ]);
   const parsed = parseArgs(process.argv.slice(2));
 
   if (!parsed.command) {

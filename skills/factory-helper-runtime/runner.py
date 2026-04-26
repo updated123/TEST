@@ -212,6 +212,7 @@ def load_manifest(manifest_path: Path, domain: str) -> dict[str, Any] | None:
     description = str(raw.get("description", "")).strip()
     entrypoint = str(raw.get("entrypoint", "")).strip()
     tags = raw.get("tags")
+    evidence_shapes = raw.get("evidenceShapes")
     if not helper_id or not version or not provider or not description or not entrypoint:
         return None
     if not isinstance(tags, list) or not all(isinstance(item, str) and item.strip() for item in tags):
@@ -224,6 +225,7 @@ def load_manifest(manifest_path: Path, domain: str) -> dict[str, Any] | None:
         "version": version,
         "provider": provider,
         "tags": [item.strip() for item in tags],
+        "evidenceShapes": [item.strip() for item in evidence_shapes] if isinstance(evidence_shapes, list) and all(isinstance(item, str) and item.strip() for item in evidence_shapes) else [],
         "description": description,
         "entrypoint": entrypoint,
         "entrypointPath": str(entrypoint_path),

@@ -158,7 +158,9 @@ test("factory prompt rendering: task prompt keeps live guidance and worktree ins
   expect(prompt).toContain("Do not call `receipt factory inspect` from inside this task worktree.");
   expect(prompt).not.toContain("### Synthesis-Only Mode");
   expect(prompt).toContain("Keep the semantic payload small. The controller will build presentation, artifact refs, completion, and the final investigation report from mounted evidence and telemetry.");
-  expect(prompt).toContain(`{ "status": "answered" | "partial" | "blocked", "conclusion": string, "findings": [{ "title": string, "summary": string, "confidence": "confirmed" | "inferred" | "uncertain", "evidenceRefLabels": string[] }], "uncertainties": string[], "nextAction": string | null }`);
+  expect(prompt).toContain(`{ "status": "answered" | "partial" | "blocked", "conclusion": string, "answer": string | null, "findings": [{ "title": string, "summary": string, "confidence": "confirmed" | "inferred" | "uncertain", "evidenceRefLabels": string[] }], "scriptsRun": [{ "command": string, "summary": string | null, "status": "ok" | "warning" | "error" | null }] | null, "uncertainties": string[], "nextAction": string | null }`);
+  expect(prompt).toContain("Every approved investigation must leave machine-checkable evidence");
+  expect(prompt).toContain("The controller will synthesize canonical structured evidence records from scriptsRun when helper records are absent.");
   expect(prompt).toContain("Every finding must reference one or more evidenceRefLabels already present in the packet, mounted artifacts, or command output.");
   expect(prompt).toContain("## Memory Access");
   expect(prompt).toContain("Return exactly one JSON object matching this schema:");

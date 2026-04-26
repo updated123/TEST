@@ -451,12 +451,27 @@ export const createBuiltinAgentCapabilities = (opts: {
         const target = typeof input.target === "string" && input.target.trim().length > 0
           ? input.target.trim()
           : undefined;
+        const sessionStream = typeof input.sessionStream === "string" && input.sessionStream.trim().length > 0
+          ? input.sessionStream.trim()
+          : undefined;
+        const chatId = typeof input.chatId === "string" && input.chatId.trim().length > 0
+          ? input.chatId.trim()
+          : typeof input.threadId === "string" && input.threadId.trim().length > 0
+            ? input.threadId.trim()
+            : undefined;
         const limit = typeof input.limit === "number" && Number.isFinite(input.limit) ? input.limit : undefined;
+        const historyTarget = sessionStream
+          ? { sessionStream }
+          : target?.includes("/sessions/")
+            ? { sessionStream: target }
+            : chatId
+              ? { chatId }
+              : target
+                ? { chatId: target }
+                : { sessionStream: opts.sessionHistoryContext?.sessionStream };
         const entries = await readSessionHistory({
           dataDir: opts.sessionHistoryDataDir,
-          ...(target?.includes("/sessions/") ? { sessionStream: target } : target ? { chatId: target } : {
-            sessionStream: opts.sessionHistoryContext?.sessionStream,
-          }),
+          ...historyTarget,
           limit,
         });
         return summarize(entries);

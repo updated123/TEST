@@ -30,11 +30,11 @@ import {
 } from '@/lib/backend/receipt/chat-formatting'
 import {
   factoryChatSessionStream,
-  repoKeyForRoot,
 } from '../../../../../../../packages/receipt-app/src/services/factory-chat-profiles.ts'
 
 const DEFAULT_RECEIPT_SERVER_URL = 'http://localhost:8787'
 const DEFAULT_RECEIPT_FACTORY_PROFILE_ID = 'generalist'
+const RECEIPT_FACTORY_CHAT_AUTO_MEMORY_SCOPE = 'factory-chat:auto'
 const DEFAULT_JOB_WAIT_TIMEOUT_MS = 30_000
 const MAX_JOB_WAIT_TIMEOUT_MS = 120_000
 const MAX_RECEIPT_CHAIN_HOPS = 8
@@ -49,6 +49,9 @@ const AWS_REGION_PATTERN =
 const AWS_PROFILE_PATTERN = /(?:--profile\s+|profile\s+)([A-Za-z0-9._-]+)/i
 const CODEX_CHILD_COMPLETED_PATTERN =
   /\bcodex child\s+([A-Za-z0-9_-]+)\s+completed\b/i
+const RECEIPT_CONTEXT_MESSAGE_LIMIT = 8
+const RECEIPT_CONTEXT_MESSAGE_MAX_CHARS = 2_000
+const RECEIPT_CONTEXT_TOTAL_MAX_CHARS = 8_000
 
 const execFileAsync = promisify(execFile)
 
@@ -57,8 +60,12 @@ const resolveReceiptFactoryProfileId = (): string =>
   || process.env.RECEIPT_FACTORY_CHAT_PROFILE_ID?.trim()
   || DEFAULT_RECEIPT_FACTORY_PROFILE_ID
 
-const resolveReceiptFactoryProfileMemoryScope = (profileId: string): string =>
-  `repos/${repoKeyForRoot(resolveReceiptRepoRoot())}/profiles/${profileId}`
+const resolveReceiptFactoryChatMemoryScope = (): string => {
+  // Factory chat owns scope resolution because it can rehydrate the effective
+  // objective from the chat chain. Resolving a profile scope in the app would
+  // make objective-bound follow-ups read and write the wrong memory layer.
+  return RECEIPT_FACTORY_CHAT_AUTO_MEMORY_SCOPE
+}
 
 type ReceiptChatResponse = {
   readonly response: Response
@@ -508,7 +515,12 @@ const summarizeReceiptJobProgress = (job: ReceiptJob): string | undefined => {
   return detail
 }
 
-const terminalFactoryObjectiveStatuses = new Set(['completed', 'failed', 'canceled'])
+const terminalFactoryObjectiveStatuses = new Set([
+  'blocked',
+  'completed',
+  'failed',
+  'canceled',
+])
 
 const isTerminalFactoryObjectiveStatus = (status: string | undefined): boolean =>
   Boolean(status && terminalFactoryObjectiveStatuses.has(status))
@@ -523,6 +535,7 @@ const summarizeReceiptFactoryObjectiveProgress = (
   const status = progress.status?.trim()
   if (status === 'stalled') return `Factory objective appears stalled: ${summary}`
   if (isTerminalFactoryObjectiveStatus(status)) {
+    if (status === 'blocked') return `Factory objective blocked: ${summary}`
     if (status === 'completed') return `Factory objective completed: ${summary}`
     if (status === 'failed') return `Factory objective failed: ${summary}`
     if (status === 'canceled') return `Factory objective canceled: ${summary}`
@@ -566,7 +579,26 @@ const formatReceiptJobFailureResponse = (job: ReceiptJob): string => {
 }
 
 const receiptProgressTone = (job: ReceiptJob): ReceiptProgressData['tone'] =>
-  job.status === 'failed' || job.status === 'canceled' ? 'error' : 'muted'
+  job.status === 'blocked' || job.status === 'failed' || job.status === 'canceled'
+    ? 'error'
+    : 'muted'
+
+const abortReceiptJob = async (input: {
+  readonly serverUrl: string
+  readonly jobId: string
+  readonly reason: string
+}): Promise<void> => {
+  await fetch(`${input.serverUrl}/jobs/${encodeURIComponent(input.jobId)}/abort`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      reason: input.reason,
+      by: 'apps/start',
+    }),
+  }).catch(() => undefined)
+}
 
 const resolveReceiptServerUrl = (): string =>
   process.env.RECEIPT_SERVER_URL?.trim() || DEFAULT_RECEIPT_SERVER_URL
@@ -726,11 +758,85 @@ const listS3Buckets = async (
   })
 }
 
+const clipMiddle = (value: string, maxChars: number): string => {
+  if (value.length <= maxChars) return value
+  const marker = '\n...[truncated]...\n'
+  const available = Math.max(0, maxChars - marker.length)
+  const headChars = Math.ceil(available / 2)
+  const tailChars = Math.floor(available / 2)
+  return `${value.slice(0, headChars).trimEnd()}${marker}${value
+    .slice(value.length - tailChars)
+    .trimStart()}`
+}
+
+const uiMessageText = (message: UIMessage): string =>
+  message.parts
+    .filter(
+      (part): part is { type: 'text'; text: string } =>
+        part.type === 'text' && typeof part.text === 'string',
+    )
+    .map((part) => part.text.trim())
+    .filter(Boolean)
+    .join('\n\n')
+    .trim()
+
+/**
+ * Receipt profile runs execute on Factory-owned streams, while the user sees
+ * the app chat transcript. Include a small visible transcript slice so short
+ * follow-ups like "do all 3 from next step" do not have to rediscover context
+ * through cross-profile receipt projections.
+ */
+const renderRecentAppChatContext = (input: {
+  readonly messages?: readonly UIMessage[]
+  readonly latestUserText: string
+}): string | undefined => {
+  const latestUserText = input.latestUserText.trim()
+  const rows = (input.messages ?? [])
+    .filter((message) => message.role === 'user' || message.role === 'assistant')
+    .map((message) => ({
+      role: message.role,
+      text: uiMessageText(message),
+    }))
+    .filter((message) => message.text.length > 0)
+
+  const currentUserIndex =
+    latestUserText.length > 0
+      ? rows.findLastIndex(
+          (message) =>
+            message.role === 'user' && message.text.trim() === latestUserText,
+        )
+      : -1
+  const priorRows =
+    currentUserIndex >= 0
+      ? rows.filter((_, index) => index !== currentUserIndex)
+      : rows
+  const selectedRows = priorRows.slice(-RECEIPT_CONTEXT_MESSAGE_LIMIT)
+  if (selectedRows.length === 0) return undefined
+
+  const rendered = selectedRows
+    .map((message) => {
+      const label = message.role === 'assistant' ? 'Assistant' : 'User'
+      return `${label}: ${clipMiddle(
+        message.text,
+        RECEIPT_CONTEXT_MESSAGE_MAX_CHARS,
+      )}`
+    })
+    .join('\n\n')
+
+  return clipMiddle(rendered, RECEIPT_CONTEXT_TOTAL_MAX_CHARS)
+}
+
 const buildReceiptProblem = (input: {
   readonly userText?: string
   readonly threadId: string
+  readonly objectiveId?: string
+  readonly messages?: readonly UIMessage[]
 }): string => {
   const userText = input.userText?.trim() || 'Respond to the latest user message.'
+  const recentContext = renderRecentAppChatContext({
+    messages: input.messages,
+    latestUserText: userText,
+  })
   return [
     'You are handling a Receipt app chat turn.',
     'Use the real Receipt supervisor runtime.',
@@ -738,11 +844,55 @@ const buildReceiptProblem = (input: {
     'For simple read-only inventory or inspection requests, run the minimum command needed and return the result; do not start Factory objectives or implementation workflows unless the user asks for code changes, retries, candidates, or Factory work.',
     'Return the final answer for the end user once the investigation is complete.',
     `Thread: ${input.threadId}`,
+    input.objectiveId ? `Bound objective: ${input.objectiveId}` : undefined,
+    recentContext
+      ? [
+          '',
+          'Recent app chat context, oldest to newest:',
+          recentContext,
+        ].join('\n')
+      : undefined,
     '',
     'User request:',
     userText,
-  ].join('\n')
+  ]
+    .filter((line): line is string => typeof line === 'string')
+    .join('\n')
 }
+
+const buildReceiptFactoryChatJobPayload = (input: {
+  readonly requestId: string
+  readonly sessionStream: string
+  readonly factoryProfileId: string
+  readonly threadId: string
+  readonly objectiveId?: string
+  readonly userText?: string
+  readonly messages?: readonly UIMessage[]
+}) => ({
+  jobId: input.requestId,
+  lane: 'chat',
+  sessionKey: `factory-chat:${input.sessionStream}`,
+  singletonMode: 'steer',
+  maxAttempts: 1,
+  stream: input.sessionStream,
+  runId: input.requestId,
+  supervisorSessionId: input.requestId,
+  profileId: input.factoryProfileId,
+  chatId: input.threadId,
+  objectiveId: input.objectiveId,
+  problem: buildReceiptProblem({
+    userText: input.userText,
+    threadId: input.threadId,
+    objectiveId: input.objectiveId,
+    messages: input.messages,
+  }),
+  config: {
+    maxIterations: 8,
+    maxToolOutputChars: 6_000,
+    memoryScope: resolveReceiptFactoryChatMemoryScope(),
+    workspace: '.',
+  },
+})
 
 /**
  * The app talks to the existing Receipt server instead of reimplementing its
@@ -761,6 +911,7 @@ export type ReceiptChatServiceShape = {
     readonly systemPrompt?: string
     readonly requestId: string
     readonly threadId: string
+    readonly objectiveId?: string
     readonly userId: string
     readonly organizationId?: string
     readonly route: string
@@ -1093,12 +1244,10 @@ const subscribeToReceiptJobProgress = async (input: {
       const previous = objectiveProgressState.get(objectiveId)
       const firstSeenAt = previous?.firstSeenAt ?? now
       const progressStatus = progress?.status?.trim()
+      const objectiveIsTerminal = isTerminalFactoryObjectiveStatus(progressStatus)
       const objectiveIsLive =
         progressStatus !== 'stalled' &&
-        (
-          progress?.active === true ||
-          !isTerminalFactoryObjectiveStatus(progressStatus)
-        )
+        !objectiveIsTerminal
       const shouldHeartbeat =
         objectiveIsLive &&
         previous?.lastRawSummary === rawSummary &&
@@ -1194,6 +1343,7 @@ export class ReceiptChatService extends ServiceMap.Service<
         model,
         requestId,
         threadId,
+        objectiveId,
         userId,
         organizationId,
         route,
@@ -1286,12 +1436,15 @@ export class ReceiptChatService extends ServiceMap.Service<
                   })
                   return normalizedFinalResponse
                 }
+                let factoryTurnStarted = false
+                let factoryTurnSettled = false
 
                 const runDirectReceiptBackedResponse = async (
                   runner: () => Promise<string>,
                 ): Promise<void> => {
                   await recordChatTurnStarted({
                     threadId,
+                    objectiveId,
                     runId: requestId,
                     userId,
                     organizationId,
@@ -1347,6 +1500,19 @@ export class ReceiptChatService extends ServiceMap.Service<
                     return
                   }
 
+                  await recordChatTurnStarted({
+                    threadId,
+                    objectiveId,
+                    runId: requestId,
+                    userId,
+                    organizationId,
+                    modelId: model,
+                    trigger,
+                    route,
+                    userText,
+                  }).catch(() => undefined)
+                  factoryTurnStarted = true
+
                   const enqueueResponse = await fetchJson<{
                     readonly ok: boolean
                     readonly job: {
@@ -1359,31 +1525,17 @@ export class ReceiptChatService extends ServiceMap.Service<
                       headers: {
                         'Content-Type': 'application/json',
                       },
-                      body: JSON.stringify({
-                        jobId: requestId,
-                        lane: 'chat',
-                        sessionKey: `factory-chat:${sessionStream}`,
-                        singletonMode: 'steer',
-                        maxAttempts: 1,
-                        stream: sessionStream,
-                        runId: requestId,
-                        supervisorSessionId: requestId,
-                        profileId: factoryProfileId,
-                        chatId: threadId,
-                        problem: buildReceiptProblem({
-                          userText,
+                      body: JSON.stringify(
+                        buildReceiptFactoryChatJobPayload({
+                          requestId,
+                          sessionStream,
+                          factoryProfileId,
                           threadId,
+                          objectiveId,
+                          userText,
+                          messages,
                         }),
-                        config: {
-                          maxIterations: 8,
-                          maxToolOutputChars: 6_000,
-                          memoryScope:
-                            resolveReceiptFactoryProfileMemoryScope(
-                              factoryProfileId,
-                            ),
-                          workspace: '.',
-                        },
-                      }),
+                      ),
                       signal: abortSignal,
                     },
                   })
@@ -1397,16 +1549,6 @@ export class ReceiptChatService extends ServiceMap.Service<
                     status: 'queued',
                     updatedAt: Date.now(),
                   })
-                  await recordChatTurnStarted({
-                    threadId,
-                    runId: requestId,
-                    userId,
-                    organizationId,
-                    modelId: model,
-                    trigger,
-                    route,
-                    userText,
-                  }).catch(() => undefined)
                   await recordChatTurnProgress({
                     threadId,
                     runId: requestId,
@@ -1481,6 +1623,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                         runId: requestId,
                         errorMessage: failureResponse,
                       }).catch(() => undefined)
+                      factoryTurnSettled = true
                       await onAsyncSettled?.({
                         jobId: settledJob.id,
                         ok: false,
@@ -1506,6 +1649,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                       runId: requestId,
                       assistantText: normalizedFinalResponse,
                     }).catch(() => undefined)
+                    factoryTurnSettled = true
                     await onAsyncSettled?.({
                       jobId: settledJob.id,
                       ok: true,
@@ -1523,7 +1667,39 @@ export class ReceiptChatService extends ServiceMap.Service<
                     enqueuedJobId &&
                     (abortSignal?.aborted || isAbortError(error))
                   ) {
+                    const stoppedResponse = formatReceiptJobFailureResponse({
+                      id: enqueuedJobId,
+                      status: 'canceled',
+                      result: {
+                        note: 'chat stream stopped before Receipt finished',
+                      },
+                    })
+                    await abortReceiptJob({
+                      serverUrl,
+                      jobId: enqueuedJobId,
+                      reason: 'chat stream stopped before Receipt finished',
+                    })
+                    await recordChatTurnFailed({
+                      threadId,
+                      runId: requestId,
+                      errorMessage: stoppedResponse,
+                    }).catch(() => undefined)
+                    factoryTurnSettled = true
+                    await onAsyncSettled?.({
+                      jobId: enqueuedJobId,
+                      ok: false,
+                      finalContent: stoppedResponse,
+                      errorMessage: stoppedResponse,
+                    }).catch(() => undefined)
                     return
+                  }
+                  if (factoryTurnStarted && !factoryTurnSettled) {
+                    await recordChatTurnFailed({
+                      threadId,
+                      runId: requestId,
+                      errorMessage: toReadableErrorMessage(error),
+                    }).catch(() => undefined)
+                    factoryTurnSettled = true
                   }
                   throw error
                 }
@@ -1554,6 +1730,7 @@ export class ReceiptChatService extends ServiceMap.Service<
 }
 
 export const __receiptChatInternals = {
+  buildReceiptFactoryChatJobPayload,
   buildReceiptProblem,
   describeEc2Instances,
   formatReceiptJobFailureResponse,
@@ -1563,7 +1740,8 @@ export const __receiptChatInternals = {
   listS3Buckets,
   resolveReceiptFinalResponse,
   resolveReceiptFactoryProfileId,
-  resolveReceiptFactoryProfileMemoryScope,
+  resolveReceiptFactoryChatMemoryScope,
+  receiptProgressTone,
   shouldUseAwsEc2InventoryFastPath,
   shouldUseAwsS3InventoryFastPath,
   summarizeReceiptFactoryObjectiveProgress,

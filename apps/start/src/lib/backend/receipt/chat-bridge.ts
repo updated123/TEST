@@ -175,6 +175,7 @@ const appendChatEvents = async (input: {
 export const recordChatTurnStarted = async (input: {
   readonly dataDir?: string
   readonly threadId: string
+  readonly objectiveId?: string
   readonly runId: string
   readonly userId: string
   readonly organizationId?: string
@@ -227,6 +228,17 @@ export const recordChatTurnStarted = async (input: {
       note: 'chat turn started from /api/chat',
     },
   )
+
+  if (input.objectiveId?.trim()) {
+    events.push({
+      type: 'thread.bound',
+      runId: input.runId,
+      agentId: RECEIPT_AGENT_ID,
+      objectiveId: input.objectiveId.trim(),
+      chatId: input.threadId,
+      reason: 'app_followup_context',
+    })
+  }
 
   await appendChatEvents({
     dataDir: input.dataDir,

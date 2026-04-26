@@ -90,11 +90,23 @@ const FACTORY_HELPER_GENERIC_MATCH_TOKENS = new Set([
 ]);
 const FACTORY_HELPER_MAX_SELECTIONS = 3;
 
+export type FactoryEvidenceShape =
+  | "time_series_metrics"
+  | "cloud_logs"
+  | "public_exposure"
+  | "resource_inventory"
+  | "cost_usage"
+  | "iam_policy"
+  | "backup_dr"
+  | "topology"
+  | "unknown_discovery";
+
 export type FactoryHelperManifest = {
   readonly id: string;
   readonly version: string;
   readonly provider: FactoryCloudProvider;
   readonly tags: ReadonlyArray<string>;
+  readonly evidenceShapes?: ReadonlyArray<FactoryEvidenceShape>;
   readonly description: string;
   readonly entrypoint: string;
   readonly requiredArgs?: ReadonlyArray<string>;
@@ -113,6 +125,7 @@ export type FactoryHelperSelection = {
   readonly version: string;
   readonly provider: FactoryCloudProvider;
   readonly tags: ReadonlyArray<string>;
+  readonly evidenceShapes: ReadonlyArray<FactoryEvidenceShape>;
   readonly description: string;
   readonly manifestPath: string;
   readonly entrypointPath: string;
@@ -206,6 +219,51 @@ const keywordTokens = (value: string): ReadonlyArray<string> =>
 const validProvider = (value: string | undefined): value is FactoryCloudProvider =>
   value === "aws" || value === "gcp" || value === "azure";
 
+const validEvidenceShape = (value: string): value is FactoryEvidenceShape =>
+  value === "time_series_metrics"
+  || value === "cloud_logs"
+  || value === "public_exposure"
+  || value === "resource_inventory"
+  || value === "cost_usage"
+  || value === "iam_policy"
+  || value === "backup_dr"
+  || value === "topology"
+  || value === "unknown_discovery";
+
+export const classifyFactoryEvidenceShapes = (text: string): ReadonlyArray<FactoryEvidenceShape> => {
+  const normalized = normalizeText(text);
+  const shapes: FactoryEvidenceShape[] = [];
+  const push = (shape: FactoryEvidenceShape): void => {
+    if (!shapes.includes(shape)) shapes.push(shape);
+  };
+  if (/\b(perf|performance|latency|slow|slowness|bottleneck|optimi[sz]e|improvement|throughput|saturation|p95|p99|duration|throttle|throttles|cpu|memory)\b/i.test(normalized)) {
+    push("time_series_metrics");
+  }
+  if (/\b(log|logs|cloudwatch logs|error|errors|exception|exceptions|stacktrace|pattern|patterns)\b/i.test(normalized)) {
+    push("cloud_logs");
+  }
+  if (/\b(public|internet|exposed|exposure|open|security group|security groups|acl|policy|trust|permission|permissions)\b/i.test(normalized)) {
+    push("public_exposure");
+  }
+  if (/\b(cost|costs|billing|spend|charge|charges|price|pricing|usage)\b/i.test(normalized)) {
+    push("cost_usage");
+  }
+  if (/\b(iam|user|users|role|roles|policy|policies|permission|permissions|trust)\b/i.test(normalized)) {
+    push("iam_policy");
+  }
+  if (/\b(disaster recovery|dr|backup|restore|rto|rpo|failover|replication|resilience|resiliency)\b/i.test(normalized)) {
+    push("backup_dr");
+    push("topology");
+  }
+  if (/\b(inventory|list|count|how many|resources|estate|what are|which)\b/i.test(normalized)) {
+    push("resource_inventory");
+  }
+  if (/\b(hidden fact|interesting|surprising|unknown|outlier|anomaly|anomalies)\b/i.test(normalized)) {
+    push("unknown_discovery");
+  }
+  return shapes;
+};
+
 const parseHelperManifest = async (
   manifestPath: string,
   domain: string,
@@ -219,6 +277,11 @@ const parseHelperManifest = async (
     const entrypoint = typeof raw.entrypoint === "string" ? raw.entrypoint.trim() : "";
     const tags = Array.isArray(raw.tags)
       ? raw.tags.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim())
+      : [];
+    const evidenceShapes = Array.isArray(raw.evidenceShapes)
+      ? raw.evidenceShapes
+        .filter((item): item is FactoryEvidenceShape => typeof item === "string" && validEvidenceShape(item.trim()))
+        .map((item) => item.trim() as FactoryEvidenceShape)
       : [];
     const requiredArgs = Array.isArray(raw.requiredArgs)
       ? raw.requiredArgs.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim())
@@ -237,6 +300,7 @@ const parseHelperManifest = async (
       version,
       provider,
       tags,
+      evidenceShapes,
       description,
       entrypoint,
       requiredArgs,
@@ -290,10 +354,12 @@ const scoreHelperSelection = (
   input: {
     readonly provider: FactoryCloudProvider;
     readonly tokens: ReadonlyArray<string>;
+    readonly evidenceShapes: ReadonlyArray<FactoryEvidenceShape>;
   },
 ): number => {
   if (entry.provider !== input.provider) return 0;
   const tokenSet = new Set(input.tokens);
+  const shapeSet = new Set(input.evidenceShapes);
   const searchable = new Set<string>([
     ...entry.tags,
     ...keywordTokens(entry.id.replace(/_/g, " ")),
@@ -303,7 +369,11 @@ const scoreHelperSelection = (
     if (!searchable.has(token)) return score;
     return score + (FACTORY_HELPER_GENERIC_MATCH_TOKENS.has(token) ? 3 : 10);
   }, 0);
-  if (overlapScore === 0) return 0;
+  const evidenceShapeScore = (entry.evidenceShapes ?? []).reduce((score, shape) => {
+    if (!shapeSet.has(shape)) return score;
+    return score + (shape === "unknown_discovery" ? 12 : 35);
+  }, 0);
+  if (overlapScore === 0 && evidenceShapeScore === 0) return 0;
   const genericPenalty = entry.id === "aws_resource_inventory" || entry.id === "aws_account_scope" ? 8 : 0;
   const anchorPenalty = entry.id === "aws_internet_exposure_inventory"
     && !(tokenSet.has("internet") || tokenSet.has("exposure") || tokenSet.has("public") || tokenSet.has("policy") || tokenSet.has("security"))
@@ -323,7 +393,7 @@ const scoreHelperSelection = (
     && (tokenSet.has("instance") || tokenSet.has("instances") || tokenSet.has("cluster") || tokenSet.has("clusters"))
     ? 3
     : 0;
-  return Math.max(1, overlapScore - genericPenalty - anchorPenalty + alarmBoost + ecsEc2Boost + rdsInventoryBoost);
+  return Math.max(1, overlapScore + evidenceShapeScore - genericPenalty - anchorPenalty + alarmBoost + ecsEc2Boost + rdsInventoryBoost);
 };
 
 export const loadFactoryHelperContext = async (input: {
@@ -340,6 +410,7 @@ export const loadFactoryHelperContext = async (input: {
   const provider = input.provider;
   const queryText = helperCatalogQueryText(input);
   const tokens = keywordTokens(queryText);
+  const evidenceShapes = classifyFactoryEvidenceShapes(queryText);
   const catalog = await loadFactoryHelperCatalog(resolvedProfileRoot, input.domain ?? "infrastructure");
   const selectedHelpers = catalog
     .map((entry) => ({
@@ -347,6 +418,7 @@ export const loadFactoryHelperContext = async (input: {
       score: scoreHelperSelection(entry, {
         provider,
         tokens,
+        evidenceShapes,
       }),
     }))
     .filter((entry) => entry.score > 0)
@@ -360,6 +432,7 @@ export const loadFactoryHelperContext = async (input: {
       version: entry.version,
       provider: entry.provider,
       tags: entry.tags,
+      evidenceShapes: entry.evidenceShapes ?? [],
       description: entry.description,
       manifestPath: entry.manifestPath,
       entrypointPath: entry.entrypointPath,

@@ -260,6 +260,9 @@ const renderTaskPromptBody = (input: {
       ? `The answer field is the user-facing deliverable. If the user asked for a table, chart, checklist, report, totals, or exact columns, put that exact shape in answer (Markdown table preferred for tables) instead of only summarizing it in findings.`
       : ``,
     input.state.objectiveMode === "investigation"
+      ? `Every approved investigation must leave machine-checkable evidence: list exact evidence-producing commands in scriptsRun, and ensure findings point at labels from command output, mounted artifacts, or helper output. The controller will synthesize canonical structured evidence records from scriptsRun when helper records are absent.`
+      : ``,
+    input.state.objectiveMode === "investigation"
       ? `The scriptsRun field must list exact evidence-producing commands you actually ran, including repo/code commands such as rg, sed, nl, git, test commands, AWS/GCP/Datadog CLI commands, and helper commands. Do not list packet/bootstrap reads as evidence.`
       : ``,
     input.state.objectiveMode === "investigation"
