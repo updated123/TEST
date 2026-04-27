@@ -49,6 +49,41 @@ describe('ReceiptChatService internals', () => {
     ).toBe(false)
   })
 
+  it('parses model decisions for chat-layer responses', () => {
+    expect(
+      __receiptChatInternals.parseChatLayerModelDecision(
+        '{"route":"chat","answer":"Hello. What can I help with?"}',
+      ),
+    ).toEqual({
+      route: 'chat',
+      answer: 'Hello. What can I help with?',
+    })
+    expect(
+      __receiptChatInternals.parseChatLayerModelDecision(
+        '```json\n{"route":"chat","answer":"Sure."}\n```',
+      ),
+    ).toEqual({
+      route: 'chat',
+      answer: 'Sure.',
+    })
+  })
+
+  it('parses model decisions that route work to Factory', () => {
+    expect(
+      __receiptChatInternals.parseChatLayerModelDecision('{"route":"factory"}'),
+    ).toEqual({ route: 'factory' })
+    expect(
+      __receiptChatInternals.parseChatLayerModelDecision(
+        '{"route":"chat","answer":""}',
+      ),
+    ).toBeUndefined()
+    expect(
+      __receiptChatInternals.parseChatLayerModelDecision(
+        'AWS costs are usually driven by compute and data transfer.',
+      ),
+    ).toBeUndefined()
+  })
+
   it('formats inventory rows as a Markdown table with escaped cells', () => {
     const markdown = __receiptChatInternals.formatInventoryRowsMarkdown({
       intro: 'Here’s the EC2 instance list found in **us-east-1** using profile **default**. Total: **1**',

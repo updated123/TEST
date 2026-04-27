@@ -2,8 +2,10 @@ import crypto from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import {
+  convertToModelMessages,
   createUIMessageStream,
   createUIMessageStreamResponse,
+  generateText,
 } from 'ai'
 import type {
   LanguageModelUsage,
@@ -31,6 +33,9 @@ import {
 import {
   factoryChatSessionStream,
 } from '../../../../../../../packages/receipt-app/src/services/factory-chat-profiles.ts'
+import { resolveRuntimeModel } from './model-gateway.service'
+import type { ProviderApiKeyOverride } from './model-gateway.service'
+import { sanitizeMessagesForModel } from './model-prompt'
 
 const DEFAULT_RECEIPT_SERVER_URL = 'http://localhost:8787'
 const DEFAULT_RECEIPT_FACTORY_PROFILE_ID = 'generalist'
@@ -86,11 +91,6 @@ type ReceiptChatDataParts = {
 }
 
 type ReceiptChatUIMessage = UIMessage<unknown, ReceiptChatDataParts>
-
-type ProviderApiKeyOverride = {
-  readonly providerId: 'openai' | 'anthropic'
-  readonly apiKey: string
-}
 
 type ReceiptJobResult = {
   readonly objectiveId?: string
@@ -619,6 +619,80 @@ const shouldUseAwsS3InventoryFastPath = (
   if (!normalized.trim()) return false
   return /\b(?:show|list|display|get|fetch|describe)\b/.test(normalized) &&
     /\b(?:s3|buckets?)\b/.test(normalized)
+}
+
+type ChatLayerModelDecision =
+  | { readonly route: 'chat'; readonly answer: string }
+  | { readonly route: 'factory' }
+
+const CHAT_LAYER_ROUTER_SYSTEM_PROMPT = [
+  'You are the Receipt app chat router and direct responder.',
+  'Decide whether the latest user turn can be handled in the ordinary chat layer or must be routed to Factory.',
+  'Use chat for conversational turns, small talk, clarifications, and general questions that do not require local machine evidence.',
+  'Use factory when the user asks for repo inspection, code changes, shell commands, cloud/account inventory, runtime checks, objectives, candidates, retries, or any work requiring local tools or durable Factory execution.',
+  'Cloud billing, cost, spend, usage, quota, security, inventory, and account-health questions are Factory work when the user asks about their own environment or does not explicitly say they only want a general explanation.',
+  'Do not answer account-specific cloud questions with generic categories. Route them to Factory so Codex can inspect evidence.',
+  'Return only compact JSON in this shape: {"route":"chat","answer":"..."} or {"route":"factory"}.',
+  'When route is chat, answer the user naturally in the answer field.',
+].join('\n')
+
+const extractJsonObject = (raw: string): string | undefined => {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) return trimmed
+  const match = trimmed.match(/\{[\s\S]*\}/)
+  return match?.[0]
+}
+
+const parseChatLayerModelDecision = (
+  raw: string,
+): ChatLayerModelDecision | undefined => {
+  const json = extractJsonObject(raw)
+  if (!json) return undefined
+  try {
+    const parsed = JSON.parse(json) as {
+      readonly route?: unknown
+      readonly answer?: unknown
+    }
+    if (parsed.route === 'factory') return { route: 'factory' }
+    if (parsed.route !== 'chat') return undefined
+    const answer = typeof parsed.answer === 'string' ? parsed.answer.trim() : ''
+    return answer ? { route: 'chat', answer } : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const resolveChatLayerModelDecision = async (input: {
+  readonly messages: readonly UIMessage[]
+  readonly model: string
+  readonly providerApiKeyOverride?: ProviderApiKeyOverride
+  readonly systemPrompt?: string
+  readonly abortSignal?: AbortSignal
+}): Promise<ChatLayerModelDecision> => {
+  const promptMessages = sanitizeMessagesForModel(input.messages)
+  const modelMessages = await convertToModelMessages(promptMessages)
+  const runtimeModel = resolveRuntimeModel({
+    modelId: input.model,
+    providerApiKeyOverride: input.providerApiKeyOverride,
+  })
+  const result = await generateText({
+    model: runtimeModel,
+    system: [
+      CHAT_LAYER_ROUTER_SYSTEM_PROMPT,
+      input.systemPrompt
+        ? ['User-visible assistant instructions:', input.systemPrompt].join('\n')
+        : undefined,
+    ].filter((line): line is string => Boolean(line)).join('\n\n'),
+    messages: modelMessages,
+    maxOutputTokens: 1_000,
+    abortSignal: input.abortSignal,
+  })
+  const decision = parseChatLayerModelDecision(result.text)
+  if (!decision) {
+    throw new Error('Chat layer router did not return a valid route decision')
+  }
+  return decision
 }
 
 const extractAwsRegion = (userText: string | undefined): string | undefined =>
@@ -1340,7 +1414,10 @@ export class ReceiptChatService extends ServiceMap.Service<
   static readonly layer = Layer.succeed(this, {
     streamResponse: Effect.fn('ReceiptChatService.streamResponse')(
       ({
+        messages,
         model,
+        providerApiKeyOverride,
+        systemPrompt,
         requestId,
         threadId,
         objectiveId,
@@ -1438,10 +1515,11 @@ export class ReceiptChatService extends ServiceMap.Service<
                 }
                 let factoryTurnStarted = false
                 let factoryTurnSettled = false
+                let chatTurnStarted = false
+                let chatTurnTerminalRecorded = false
 
-                const runDirectReceiptBackedResponse = async (
-                  runner: () => Promise<string>,
-                ): Promise<void> => {
+                const recordChatTurnStartedOnce = async (): Promise<void> => {
+                  if (chatTurnStarted) return
                   await recordChatTurnStarted({
                     threadId,
                     objectiveId,
@@ -1453,6 +1531,13 @@ export class ReceiptChatService extends ServiceMap.Service<
                     route,
                     userText,
                   })
+                  chatTurnStarted = true
+                }
+
+                const runDirectReceiptBackedResponse = async (
+                  runner: () => Promise<string>,
+                ): Promise<void> => {
+                  await recordChatTurnStartedOnce()
                   try {
                     const finalResponse = await runner()
                     const normalizedFinalResponse =
@@ -1462,6 +1547,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                       runId: requestId,
                       assistantText: normalizedFinalResponse,
                     })
+                    chatTurnTerminalRecorded = true
                     writeFinalResponse(normalizedFinalResponse)
                   } catch (error) {
                     await recordChatTurnFailed({
@@ -1469,11 +1555,36 @@ export class ReceiptChatService extends ServiceMap.Service<
                       runId: requestId,
                       errorMessage: toReadableErrorMessage(error),
                     }).catch(() => undefined)
+                    chatTurnTerminalRecorded = true
                     throw error
                   }
                 }
 
                 try {
+                  await recordChatTurnStartedOnce()
+                  const chatLayerModelDecision =
+                    await resolveChatLayerModelDecision({
+                      messages,
+                      model,
+                      providerApiKeyOverride,
+                      systemPrompt,
+                      abortSignal,
+                    })
+                  await recordChatTurnProgress({
+                    threadId,
+                    runId: requestId,
+                    summary:
+                      chatLayerModelDecision.route === 'factory'
+                        ? 'Chat router selected Factory for tool-backed work.'
+                        : 'Chat router selected the app chat layer.',
+                  }).catch(() => undefined)
+                  if (chatLayerModelDecision.route === 'chat') {
+                    await runDirectReceiptBackedResponse(() =>
+                      Promise.resolve(chatLayerModelDecision.answer),
+                    )
+                    return
+                  }
+
                   if (shouldUseAwsEc2InventoryFastPath(userText)) {
                     writeProgress({
                       text: 'Running AWS EC2 inventory directly.',
@@ -1500,17 +1611,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                     return
                   }
 
-                  await recordChatTurnStarted({
-                    threadId,
-                    objectiveId,
-                    runId: requestId,
-                    userId,
-                    organizationId,
-                    modelId: model,
-                    trigger,
-                    route,
-                    userText,
-                  }).catch(() => undefined)
+                  await recordChatTurnStartedOnce().catch(() => undefined)
                   factoryTurnStarted = true
 
                   const enqueueResponse = await fetchJson<{
@@ -1623,6 +1724,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                         runId: requestId,
                         errorMessage: failureResponse,
                       }).catch(() => undefined)
+                      chatTurnTerminalRecorded = true
                       factoryTurnSettled = true
                       await onAsyncSettled?.({
                         jobId: settledJob.id,
@@ -1649,6 +1751,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                       runId: requestId,
                       assistantText: normalizedFinalResponse,
                     }).catch(() => undefined)
+                    chatTurnTerminalRecorded = true
                     factoryTurnSettled = true
                     await onAsyncSettled?.({
                       jobId: settledJob.id,
@@ -1684,6 +1787,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                       runId: requestId,
                       errorMessage: stoppedResponse,
                     }).catch(() => undefined)
+                    chatTurnTerminalRecorded = true
                     factoryTurnSettled = true
                     await onAsyncSettled?.({
                       jobId: enqueuedJobId,
@@ -1699,7 +1803,16 @@ export class ReceiptChatService extends ServiceMap.Service<
                       runId: requestId,
                       errorMessage: toReadableErrorMessage(error),
                     }).catch(() => undefined)
+                    chatTurnTerminalRecorded = true
                     factoryTurnSettled = true
+                  }
+                  if (chatTurnStarted && !chatTurnTerminalRecorded) {
+                    await recordChatTurnFailed({
+                      threadId,
+                      runId: requestId,
+                      errorMessage: toReadableErrorMessage(error),
+                    }).catch(() => undefined)
+                    chatTurnTerminalRecorded = true
                   }
                   throw error
                 }
@@ -1742,6 +1855,7 @@ export const __receiptChatInternals = {
   resolveReceiptFactoryProfileId,
   resolveReceiptFactoryChatMemoryScope,
   receiptProgressTone,
+  parseChatLayerModelDecision,
   shouldUseAwsEc2InventoryFastPath,
   shouldUseAwsS3InventoryFastPath,
   summarizeReceiptFactoryObjectiveProgress,
