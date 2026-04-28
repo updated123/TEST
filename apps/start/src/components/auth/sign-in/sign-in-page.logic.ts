@@ -357,7 +357,15 @@ export function useSignInPageLogic(
       setIsLoading(true)
       setError('')
 
-      const result = await attemptCredentialSignIn(normalizedEmail, password)
+      let result: Awaited<ReturnType<typeof attemptCredentialSignIn>>
+      try {
+        result = await attemptCredentialSignIn(normalizedEmail, password)
+      } catch {
+        setIsLoading(false)
+        setError(m.auth_error_invalid_credentials())
+        return
+      }
+
       setIsLoading(false)
 
       if (result.error) {
@@ -428,11 +436,20 @@ export function useSignInPageLogic(
       setIsLoading(true)
       setError('')
 
-      const { error } = await authClient.signUp.email({
-        name: getDefaultAuthDisplayName(normalizedEmail),
-        email: normalizedEmail,
-        password,
-      })
+      let error: { message?: string; code?: string } | null | undefined
+      try {
+        const signUpResult = await authClient.signUp.email({
+          name: getDefaultAuthDisplayName(normalizedEmail),
+          email: normalizedEmail,
+          password,
+        })
+        error = signUpResult.error
+      } catch {
+        setIsLoading(false)
+        setError(m.auth_error_sign_up_failed())
+        return
+      }
+
       setIsLoading(false)
 
       if (error) {

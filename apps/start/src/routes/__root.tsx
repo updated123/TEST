@@ -1,4 +1,9 @@
-import { HeadContent, Scripts, createRootRoute } from '@tanstack/react-router'
+import {
+  HeadContent,
+  Scripts,
+  createRootRoute,
+  useRouterState,
+} from '@tanstack/react-router'
 import { TanStackRouterDevtoolsPanel } from '@tanstack/react-router-devtools'
 import { TanStackDevtools } from '@tanstack/react-devtools'
 import ZeroProvider from '../integrations/zero/provider'
@@ -203,17 +208,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                 <PostHogClientBootstrap config={posthog} />
                 {children}
                 <Toaster />
-                <TanStackDevtools
-                  config={{
-                    position: 'bottom-right',
-                  }}
-                  plugins={[
-                    {
-                      name: 'Tanstack Router',
-                      render: <TanStackRouterDevtoolsPanel />,
-                    },
-                  ]}
-                />
+                <AppDevtools />
               </TooltipProvider>
             </ThemeProvider>
           </ZeroProvider>
@@ -221,5 +216,33 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <Scripts />
       </body>
     </html>
+  )
+}
+
+function AppDevtools() {
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  })
+  const isAuthSurface =
+    pathname === '/setup' ||
+    pathname.startsWith('/auth') ||
+    pathname.startsWith('/legal')
+
+  if (isAuthSurface) {
+    return null
+  }
+
+  return (
+    <TanStackDevtools
+      config={{
+        position: 'bottom-right',
+      }}
+      plugins={[
+        {
+          name: 'Tanstack Router',
+          render: <TanStackRouterDevtoolsPanel />,
+        },
+      ]}
+    />
   )
 }
