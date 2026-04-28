@@ -53,7 +53,7 @@ export function SignInPage({
   const authModeFormKey = isSignUp ? 'sign-up' : 'sign-in'
 
   return (
-    <div className="relative grid w-full place-items-center">
+    <div className="relative grid w-full min-w-0 place-items-center">
       <AnimatePresence initial={false}>
         {view === 'forgot-password' ? (
           !isSelfHosted ? (
@@ -101,7 +101,7 @@ export function SignInPage({
         ) : (
           <motion.div
             key={`login-form-${authModeFormKey}`}
-            className="col-start-1 row-start-1 relative z-10 w-full max-w-md"
+            className="col-start-1 row-start-1 relative z-10 w-[min(344px,calc(100vw-1.5rem))] min-w-0 sm:w-[360px]"
             variants={menuCardContainerVariants}
             initial="hidden"
             animate="visible"

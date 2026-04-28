@@ -9,7 +9,7 @@ export type LegalLinksProps = {
 }
 
 const linkClassName =
-  'text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 font-medium'
+  'break-words font-medium text-foreground-info hover:text-accent-primary'
 
 /**
  * Legal links section: terms, acceptable use, and privacy policy.
@@ -19,9 +19,9 @@ export function LegalLinks({ isSignUp }: LegalLinksProps) {
   return (
     <motion.div
       variants={staggerChildVariants}
-      className="text-center mt-6"
+      className="mt-3 text-center"
     >
-      <p className="text-[10px] text-black/60 dark:text-white/60 leading-relaxed">
+      <p className="mx-auto max-w-sm break-words text-[11px] leading-4 text-foreground-secondary">
         {prefix}
         <a href="/legal/terms" className={linkClassName}>
           {m.auth_legal_terms()}

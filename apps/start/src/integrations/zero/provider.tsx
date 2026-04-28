@@ -17,7 +17,11 @@ const cacheURL = import.meta.env.VITE_ZERO_CACHE_URL
  * Zero identity derives from Better Auth sessions.
  * Anonymous users are provisioned with Better Auth anonymous sessions.
  */
-function useZeroAuth(): {
+function useZeroAuth({
+  skipAnonymousBootstrap = false,
+}: {
+  skipAnonymousBootstrap?: boolean
+} = {}): {
   ready: boolean
   userID?: string
   context?: ZeroContext
@@ -35,12 +39,21 @@ function useZeroAuth(): {
   const activeOrganizationRepairAttemptRef = useRef<string | null>(null)
 
   useEffect(() => {
-    if (isSelfHosted || loading || user || anonymousBootstrapRef.current) return
+    if (
+      skipAnonymousBootstrap ||
+      isSelfHosted ||
+      loading ||
+      user ||
+      anonymousBootstrapRef.current
+    ) {
+      return
+    }
+
     anonymousBootstrapRef.current = true
     void signInAnonymously().finally(() => {
       anonymousBootstrapRef.current = false
     })
-  }, [loading, signInAnonymously, user])
+  }, [loading, signInAnonymously, skipAnonymousBootstrap, user])
 
   useEffect(() => {
     if (
@@ -122,15 +135,20 @@ export default function ZeroProvider({
 }: {
   children: React.ReactNode
 }) {
-  const { ready, userID, context } = useZeroAuth()
   const location = useLocation()
+  const isPublicRoute =
+    location.pathname === '/' ||
+    location.pathname === '/setup' ||
+    location.pathname === '/pricing' ||
+    location.pathname.startsWith('/auth') ||
+    location.pathname.startsWith('/legal')
+  const { ready, userID, context } = useZeroAuth({
+    skipAnonymousBootstrap: isPublicRoute,
+  })
 
   const isPublicSelfHostedRoute =
     isSelfHosted &&
-    (location.pathname === '/' ||
-      location.pathname === '/setup' ||
-      location.pathname === '/pricing' ||
-      location.pathname.startsWith('/auth'))
+    isPublicRoute
 
   const zeroToken = useZeroSelfHostedAccessToken({
     enabled:
@@ -148,7 +166,7 @@ export default function ZeroProvider({
     return <>{children}</>
   }
 
-  if (isPublicSelfHostedRoute && (!ready || !userID || !context)) {
+  if (isPublicRoute && (!ready || !userID || !context)) {
     return <>{children}</>
   }
 

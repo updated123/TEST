@@ -164,19 +164,19 @@ export function LoginForm({
 
   return (
     <motion.div
-      className="overflow-hidden rounded-3xl bg-surface-strong/30 dark:bg-surface-strong/50 backdrop-blur-xl shadow-[0_0_1px_rgba(0,0,0,0.40),0_0_2px_rgba(0,0,0,0.05),0_10px_10px_rgba(0,0,0,0.25)] transition-colors duration-200"
+      className="min-w-0 overflow-hidden rounded-lg border border-border-base bg-surface-raised shadow-[0_16px_48px_rgba(15,23,42,0.10)] transition-colors duration-200 dark:shadow-[0_16px_48px_rgba(0,0,0,0.35)]"
       variants={cardVariants}
     >
-      <div>
-        <div className="rounded-b-3xl bg-surface-raised/70 dark:bg-surface-raised/60 backdrop-blur-sm p-8 shadow-[0_0_1px_rgba(0,0,0,0.3),0_4px_12px_rgba(0,0,0,0.08)] transition-colors duration-200">
+      <div className="bg-surface-raised">
+        <div className="p-4 transition-colors duration-200 sm:p-5">
           <form
             onSubmit={handleSubmit}
-            className="space-y-8 rounded-3xl"
+            className="space-y-3"
             autoComplete="on"
           >
             <motion.div
               variants={staggerChildVariants}
-              className="space-y-2 relative"
+              className="space-y-2"
             >
               <Label htmlFor="email" variant="muted">
                 {m.auth_form_email_label()}
@@ -187,6 +187,7 @@ export function LoginForm({
                 type="email"
                 variant="alt"
                 inputSize="large"
+                className="h-10 rounded-lg border-border-base bg-surface-base text-foreground-strong placeholder:text-foreground-secondary hover:bg-surface-base focus-visible:border-border-strong"
                 placeholder={m.auth_form_email_placeholder()}
                 value={email}
                 onChange={(e) => {
@@ -211,7 +212,7 @@ export function LoginForm({
               <AnimatePresence>
                 {emailError && (
                   <motion.p
-                    className="absolute top-full left-0 text-red-500 dark:text-red-400 text-sm mt-1"
+                    className="text-xs leading-4 text-foreground-error"
                     initial={{ opacity: 0, y: -5 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -5 }}
@@ -225,7 +226,7 @@ export function LoginForm({
 
             <motion.div
               variants={staggerChildVariants}
-              className="space-y-2 relative"
+              className="space-y-2"
             >
               <Label htmlFor="password" variant="muted">
                 {m.auth_form_password_label()}
@@ -236,6 +237,7 @@ export function LoginForm({
                 type="password"
                 variant="alt"
                 inputSize="large"
+                className="h-10 rounded-lg border-border-base bg-surface-base text-foreground-strong placeholder:text-foreground-secondary hover:bg-surface-base focus-visible:border-border-strong"
                 placeholder={
                   isSignUp
                     ? m.auth_form_create_password()
@@ -259,7 +261,7 @@ export function LoginForm({
               <AnimatePresence>
                 {passwordError && (
                   <motion.p
-                    className="absolute top-full left-0 text-red-500 dark:text-red-400 text-sm mt-1"
+                    className="text-xs leading-4 text-foreground-error"
                     initial={{ opacity: 0, y: -5 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -5 }}
@@ -278,11 +280,11 @@ export function LoginForm({
                   variants={staggerChildVariants}
                   className="overflow-hidden"
                   initial={{ opacity: 0, height: 0, marginTop: 0 }}
-                  animate={{ opacity: 1, height: 'auto', marginTop: 32 }}
-                  exit={{ opacity: 0, height: 0, marginTop: -32 }}
+                  animate={{ opacity: 1, height: 'auto', marginTop: 12 }}
+                  exit={{ opacity: 0, height: 0, marginTop: -12 }}
                   transition={{ duration: 0.2, ease: [0.25, 0.46, 0.45, 0.94] }}
                 >
-                  <div className="space-y-2 relative">
+                  <div className="space-y-2">
                     <Label htmlFor="confirmPassword" variant="muted">
                       {m.auth_form_confirm_password()}
                     </Label>
@@ -292,6 +294,7 @@ export function LoginForm({
                       type="password"
                       variant="alt"
                       inputSize="large"
+                      className="h-10 rounded-lg border-border-base bg-surface-base text-foreground-strong placeholder:text-foreground-secondary hover:bg-surface-base focus-visible:border-border-strong"
                       placeholder={m.common_enter_new_password()}
                       value={confirmPassword}
                       onChange={(e) => {
@@ -307,7 +310,7 @@ export function LoginForm({
                     <AnimatePresence>
                       {confirmPasswordError && (
                         <motion.p
-                          className="absolute top-full left-0 text-red-500 dark:text-red-400 text-sm mt-1"
+                          className="text-xs leading-4 text-foreground-error"
                           initial={{ opacity: 0, y: -5 }}
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -5 }}
@@ -324,9 +327,8 @@ export function LoginForm({
 
             <motion.div
               variants={staggerChildVariants}
-              className="flex items-center justify-between text-sm mt-8"
+              className="flex min-h-4 items-center justify-end text-sm"
             >
-              <div />
               <AnimatePresence>
                 {!isSignUp && onForgotPassword && (
                   <motion.div
@@ -337,11 +339,12 @@ export function LoginForm({
                       duration: 0.2,
                       ease: [0.25, 0.46, 0.45, 0.94],
                     }}
-                    className="overflow-hidden"
+                    className="min-w-0 overflow-hidden"
                   >
                     <Button
                       type="button"
                       variant="link"
+                      className="h-auto max-w-full whitespace-normal p-0 text-right text-xs leading-4"
                       onClick={onForgotPassword}
                     >
                       {m.auth_login_forgot_password()}
@@ -356,6 +359,7 @@ export function LoginForm({
                 type="submit"
                 variant="primaryAlt"
                 size="big"
+                className="h-10 rounded-lg shadow-none hover:shadow-none"
                 disabled={isInteractionDisabled}
               >
                 {parentIsLoading
@@ -371,10 +375,10 @@ export function LoginForm({
             <>
               <motion.div
                 variants={staggerChildVariants}
-                className="my-6 flex items-center gap-3"
+                className="my-3 flex items-center gap-3"
               >
                 <div className="h-px flex-1 bg-border-base" />
-                <span className="text-sm text-foreground-secondary">
+                <span className="text-[11px] font-medium text-foreground-secondary">
                   {m.auth_login_divider()}
                 </span>
                 <div className="h-px flex-1 bg-border-base" />
@@ -385,6 +389,7 @@ export function LoginForm({
                   type="button"
                   variant="outline"
                   size="big"
+                  className="h-10 rounded-lg bg-surface-base text-sm shadow-none hover:bg-surface-overlay"
                   onClick={handleGoogleSignIn}
                   disabled={
                     isGoogleLoading || isGithubLoading || isInteractionDisabled
@@ -403,6 +408,7 @@ export function LoginForm({
                   type="button"
                   variant="outline"
                   size="big"
+                  className="h-10 rounded-lg bg-surface-base text-sm shadow-none hover:bg-surface-overlay"
                   onClick={handleGithubSignIn}
                   disabled={
                     isGithubLoading || isGoogleLoading || isInteractionDisabled
@@ -425,20 +431,30 @@ export function LoginForm({
 
       <motion.div
         variants={staggerChildVariants}
-        className="flex items-center justify-center px-8 py-4 transition-colors duration-200"
+        className="flex items-center justify-center border-t border-border-base bg-surface-base/60 px-5 py-3 transition-colors duration-200"
       >
-        <p className="text-center text-sm text-foreground-tertiary">
+        <p className="text-center text-xs text-foreground-tertiary">
           {isSignUp ? (
             <>
               {m.auth_form_already_have_account()}{' '}
-              <Button type="button" onClick={onToggleMode} variant="link">
+              <Button
+                type="button"
+                onClick={onToggleMode}
+                variant="link"
+                className="h-auto whitespace-normal p-0 text-xs leading-4"
+              >
                 {m.auth_login_sign_in()}
               </Button>
             </>
           ) : !isSelfHosted ? (
             <>
               {m.auth_form_no_account()}{' '}
-              <Button type="button" onClick={onToggleMode} variant="link">
+              <Button
+                type="button"
+                onClick={onToggleMode}
+                variant="link"
+                className="h-auto whitespace-normal p-0 text-xs leading-4"
+              >
                 {m.auth_login_create_account()}
               </Button>
             </>
