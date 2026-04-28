@@ -45,6 +45,7 @@ type ChatRuntimeActivityStep = {
 type ChatRuntimeStatusLine = {
   readonly text: string
   readonly tone: 'muted' | 'error'
+  readonly active: boolean
 }
 
 type ChatThreadMessageRowProps = {
@@ -342,7 +343,7 @@ export function ChatThread() {
     })
 
   const isTransportStreaming = status === 'submitted' || status === 'streaming'
-  const isReceiptRuntimeActive = runtimeStatusLine?.tone === 'muted'
+  const isReceiptRuntimeActive = runtimeStatusLine?.active === true
   const isStreaming = isTransportStreaming || isReceiptRuntimeActive
   const lastMessage = messages.at(-1)
   const lastAssistantMessage =

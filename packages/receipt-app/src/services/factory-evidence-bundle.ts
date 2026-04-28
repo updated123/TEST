@@ -87,6 +87,32 @@ const normalizeScriptsRun = (
     ...(item.status ? { status: item.status } : {}),
   }));
 
+const buildScriptRunEvidenceRecords = (input: {
+  readonly objectiveId: string;
+  readonly taskId: string;
+  readonly scriptsRun: ReadonlyArray<FactoryExecutionScriptRun>;
+  readonly timestamp: number;
+}): ReadonlyArray<FactoryEvidenceRecord> =>
+  input.scriptsRun.map((script, index) => ({
+    objective_id: input.objectiveId,
+    task_id: input.taskId,
+    timestamp: input.timestamp + index,
+    tool_name: "worker_reported_script_run",
+    command_or_api: script.command,
+    inputs: {
+      source: "canonical_evidence_bundle_scripts_run",
+    },
+    outputs: {
+      status: script.status ?? "ok",
+      summary: script.summary ?? "",
+    },
+    summary_metrics: {
+      script_index: index + 1,
+      script_count: input.scriptsRun.length,
+      has_summary: Boolean(script.summary?.trim()),
+    },
+  }));
+
 const assertEvidenceRecord = (record: FactoryEvidenceRecord): FactoryEvidenceRecord => ({
   objective_id: requireNonEmpty(record.objective_id, "evidence_records.objective_id"),
   task_id: requireNonEmpty(record.task_id, "evidence_records.task_id"),
@@ -174,12 +200,20 @@ export const buildInvestigationEvidenceBundle = async (input: {
 }): Promise<FactoryInvestigationEvidenceBundle> => {
   const executionState = input.executionState;
   const fallbackArtifacts = await Promise.all((input.artifactPaths ?? []).map(normalizeArtifact));
-  const evidenceRecords = executionState?.evidence_records?.length
-    ? executionState.evidence_records.map(assertEvidenceRecord)
-    : (input.report.evidenceRecords ?? []).map(assertEvidenceRecord);
   const scriptsRun = executionState?.scripts_run?.length
     ? normalizeScriptsRun(executionState.scripts_run)
     : normalizeScriptsRun(input.report.scriptsRun);
+  const explicitEvidenceRecords = executionState?.evidence_records?.length
+    ? executionState.evidence_records.map(assertEvidenceRecord)
+    : (input.report.evidenceRecords ?? []).map(assertEvidenceRecord);
+  const evidenceRecords = explicitEvidenceRecords.length > 0
+    ? explicitEvidenceRecords
+    : buildScriptRunEvidenceRecords({
+        objectiveId: input.objectiveId,
+        taskId: input.taskId,
+        scriptsRun,
+        timestamp: input.updatedAt ?? input.createdAt ?? Date.now(),
+      });
   const artifacts = executionState?.artifacts?.length
     ? executionState.artifacts
     : fallbackArtifacts;

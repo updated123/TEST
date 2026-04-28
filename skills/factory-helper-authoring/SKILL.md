@@ -21,6 +21,7 @@ Use this skill when a needed helper does not exist yet or when an existing check
 - Use explicit CLI args. Do not read prompt prose directly.
 - Emit the canonical result envelope with `status`, `summary`, `artifacts`, `data`, `capturedAt`, and `errors`.
 - Prefer generic building blocks over customer-specific helpers.
+- Author or extend helpers for sophisticated investigations that need counts, grouping, joins, pagination, retries, redaction, time windows, pattern extraction, or correlation; the point is to run code and interpret its output, not manually eyeball large evidence sets.
 - Use AWS CLI as the backend for AWS helpers. Do not add MCP or extra frameworks in v1.
 - Add or update smoke tests when helper selection, profile mounting, or CLI surfaces change.
 
@@ -28,5 +29,5 @@ Use this skill when a needed helper does not exist yet or when an existing check
 
 - Do not tell a worker to invent a `.receipt/factory/*.sh` script.
 - Name the missing helper directly.
-- In repo-writing work, create the checked-in helper immediately when the missing behavior and CLI contract are clear enough to implement safely.
+- In repo-writing work, create the checked-in helper immediately when the missing behavior and CLI contract are clear enough to implement safely, especially when the analysis would otherwise depend on manual sampling or summarized impressions.
 - Add it under the checked-in catalog so later investigations can rerun it.

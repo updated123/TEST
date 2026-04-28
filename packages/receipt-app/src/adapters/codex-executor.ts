@@ -223,6 +223,31 @@ const copyPathIfExists = async (sourcePath: string, targetPath: string): Promise
   }
 };
 
+export const codexApiKeyAuthFileContent = (apiKey: string): string =>
+  `${JSON.stringify({
+    auth_mode: "apikey",
+    OPENAI_API_KEY: apiKey,
+  }, null, 2)}\n`;
+
+const ensureCodexApiKeyAuthFile = async (
+  targetPath: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> => {
+  const existingAuthFile = await fsp.stat(targetPath)
+    .then((stat) => stat.isFile())
+    .catch(() => false);
+  if (existingAuthFile) return;
+
+  const apiKey = env.OPENAI_API_KEY?.trim();
+  if (!apiKey) return;
+
+  await fsp.mkdir(path.dirname(targetPath), { recursive: true });
+  await fsp.writeFile(targetPath, codexApiKeyAuthFileContent(apiKey), {
+    encoding: "utf-8",
+    mode: 0o600,
+  });
+};
+
 const repoSkillRootsFromPaths = (repoSkillPaths: ReadonlyArray<string> | undefined): ReadonlyArray<{
   readonly skillName: string;
   readonly sourceRoot: string;
@@ -281,6 +306,11 @@ const prepareIsolatedCodexHome = async (
       copyPathIfExists(path.join(sourceHome, "agents"), path.join(isolatedHome, "agents")),
     ]);
   }
+  // Codex CLI does not treat a raw OPENAI_API_KEY environment variable as a
+  // login. It expects the API key to be cached in CODEX_HOME/auth.json, so
+  // synthesize the same file `codex login --with-api-key` writes when the host
+  // has no reusable Codex auth cache.
+  await ensureCodexApiKeyAuthFile(path.join(isolatedHome, "auth.json"), env);
   await materializeRepoSkillsIntoIsolatedCodexHome(isolatedHome, repoSkillPaths);
   return isolatedHome;
 };

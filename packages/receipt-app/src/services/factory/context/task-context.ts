@@ -567,7 +567,7 @@ export const buildFactoryTaskContextPack = async (
       finalization: state.objectiveMode === "investigation"
         ? {
             question: taskPrompt,
-            stopCondition: "Once one helper run or a small number of direct CLI calls answers the question, return the semantic JSON result immediately.",
+            stopCondition: "Once helper/script/CLI evidence answers the question, interpret the output and return the semantic JSON result immediately; use code-backed analysis for non-trivial counting, grouping, joins, time windows, pattern extraction, correlation, pagination, retries, or redaction.",
             primaryEvidencePath: helperCatalog?.selectedHelpers[0]?.id,
             helperCommand: helperCatalog?.runnerPath && helperCatalog?.selectedHelpers[0]
               ? `python3 ${helperCatalog.runnerPath} run --provider ${helperCatalog.selectedHelpers[0].provider} --json ${helperCatalog.selectedHelpers[0].id}`

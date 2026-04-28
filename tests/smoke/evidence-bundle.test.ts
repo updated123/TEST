@@ -101,3 +101,38 @@ test("writes and reads a canonical investigation evidence bundle", async () => {
   expect(bundle.artifacts[0]?.summary).toContain("\"ok\":true");
   await fs.rm(dir, { recursive: true, force: true });
 });
+
+test("canonical investigation bundle synthesizes structured evidence records from scriptsRun", async () => {
+  const dir = await fs.mkdtemp(path.join(process.cwd(), ".tmp-investigation-evidence-scripts-"));
+  const bundlePath = investigationEvidenceBundlePath(path.join(dir, "task_01.result.json"));
+
+  await writeInvestigationEvidenceBundle({
+    bundlePath,
+    objectiveId: "objective_dr",
+    taskId: "task_01",
+    candidateId: "task_01_candidate_01",
+    report: {
+      conclusion: "DR planning answer used account and region scope evidence.",
+      evidence: [{
+        title: "AWS account and region scope",
+        summary: "Account and region scope were checked before synthesis.",
+        detail: "Evidence refs: aws_account_scope, aws_region_scope.",
+      }],
+      scriptsRun: [
+        { command: "python3 runner.py run --provider aws --json aws_account_scope", summary: "Captured AWS account scope.", status: "ok" },
+        { command: "python3 runner.py run --provider aws --json aws_region_scope", summary: "Captured queryable AWS regions.", status: "ok" },
+      ],
+      disagreements: [],
+      nextSteps: [],
+    },
+    createdAt: 10,
+    updatedAt: 20,
+  });
+
+  const bundle = await readInvestigationEvidenceBundle(bundlePath);
+  expect(bundle.evidence_records).toHaveLength(2);
+  expect(bundle.evidence_records[0]?.tool_name).toBe("worker_reported_script_run");
+  expect(bundle.evidence_records.map((record) => record.command_or_api).join("\n")).toContain("aws_account_scope");
+  expect(bundle.scripts_run).toHaveLength(2);
+  await fs.rm(dir, { recursive: true, force: true });
+});

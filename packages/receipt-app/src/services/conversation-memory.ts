@@ -59,6 +59,59 @@ export const normalizePreferenceText = (value: string): string =>
 const normalizePreferenceKey = (value: string): string =>
   normalizePreferenceText(value).toLowerCase();
 
+const PREFERENCE_SIMILARITY_STOP_WORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "are",
+  "as",
+  "be",
+  "by",
+  "for",
+  "from",
+  "in",
+  "is",
+  "it",
+  "not",
+  "of",
+  "or",
+  "that",
+  "the",
+  "to",
+  "with",
+  "user",
+  "prefers",
+  "prefer",
+]);
+
+const preferenceTokens = (value: string): ReadonlySet<string> =>
+  new Set(
+    normalizePreferenceText(value)
+      .toLowerCase()
+      .replace(/[-/]/g, " ")
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .map((token) => token.trim())
+      .filter((token) => token.length > 2 && !PREFERENCE_SIMILARITY_STOP_WORDS.has(token)),
+  );
+
+const preferenceSimilarity = (left: string, right: string): number => {
+  const leftTokens = preferenceTokens(left);
+  const rightTokens = preferenceTokens(right);
+  if (leftTokens.size === 0 || rightTokens.size === 0) return 0;
+  let intersection = 0;
+  for (const token of leftTokens) {
+    if (rightTokens.has(token)) intersection += 1;
+  }
+  const union = leftTokens.size + rightTokens.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+};
+
+const preferencesAreNearDuplicates = (left: string, right: string): boolean => {
+  if (normalizePreferenceKey(left) === normalizePreferenceKey(right)) return true;
+  return preferenceSimilarity(left, right) >= 0.38;
+};
+
 const inferPreferenceCategory = (text: string): PreferenceCategory => {
   const normalized = text.toLowerCase();
   if (/(bullet|heading|markdown|table|format|section|json|yaml|example|assumption|caveat|line reference|citation|short|concise|brief)/.test(normalized)) {
@@ -145,6 +198,7 @@ export const summarizeUserPreferences = async (input: {
   readonly iteration?: number;
   readonly actor: string;
   readonly scopeMode?: UserPreferenceScopeMode;
+  readonly includeProfileConventions?: boolean;
 }): Promise<string | undefined> => {
   const auditBase = {
     actor: input.actor,
@@ -158,11 +212,13 @@ export const summarizeUserPreferences = async (input: {
       readScopeEntries(input.memoryTools, scope, { ...auditBase, scope })
     ))
   ).flat();
-  const profileEntries = (
-    await Promise.all(profileScopesFor(input.repoKey).map((scope) =>
-      readScopeEntries(input.memoryTools, scope, { ...auditBase, scope })
-    ))
-  ).flat();
+  const profileEntries = input.includeProfileConventions
+    ? (
+        await Promise.all(profileScopesFor(input.repoKey).map((scope) =>
+          readScopeEntries(input.memoryTools, scope, { ...auditBase, scope })
+        ))
+      ).flat()
+    : [];
   const preferencesBlock = formatEntries(preferenceEntries);
   const profileBlock = formatEntries(profileEntries);
   if (!preferencesBlock && !profileBlock) return undefined;
@@ -211,7 +267,11 @@ export const commitUserPreference = async (input: {
     runId: input.runId,
     label: "User preferences",
   }, 100);
-  const existingEntry = existing.find((entry) => normalizePreferenceKey(entry.text) === normalizePreferenceKey(normalized));
+  const existingEntry = existing.find((entry) =>
+    input.source === "model_inference"
+      ? preferencesAreNearDuplicates(entry.text, normalized)
+      : normalizePreferenceKey(entry.text) === normalizePreferenceKey(normalized)
+  );
   if (existingEntry) return existingEntry;
   return await input.memoryTools.commit({
     scope,

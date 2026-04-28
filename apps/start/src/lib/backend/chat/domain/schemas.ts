@@ -34,6 +34,7 @@ export type IncomingUserMessage = Schema.Schema.Type<typeof IncomingUserMessage>
 /** Request shape used to start a new streamed assistant turn. */
 export const ChatStreamRequest = Schema.Struct({
   threadId: Schema.String,
+  objectiveId: Schema.optional(Schema.String),
   trigger: Schema.optional(
     Schema.Union([
       Schema.Literal('submit-message'),

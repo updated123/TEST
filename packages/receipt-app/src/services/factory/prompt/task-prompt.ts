@@ -165,23 +165,24 @@ const renderTaskPromptBody = (input: {
     ``,
     `## Investigation Contract`,
     input.state.objectiveMode === "investigation"
-      ? `This objective is investigation-first. Answer the question as fast as possible with the least tooling.`
+      ? `This objective is investigation-first. Answer with the smallest reproducible evidence path that can credibly support the conclusion.`
       : `This objective is delivery-oriented. Prefer tracked repo changes and keep investigation folded into the implementation task.`,
     ...(input.state.objectiveMode === "investigation"
       ? [
           ``,
           `### Proportionality Ladder (follow in strict order)`,
           `1. Run a matching checked-in helper if one exists. A single helper run that answers the question is the ideal outcome.`,
-          `2. If no helper matches, run the raw CLI commands directly (e.g. \`aws ecs list-clusters\`, \`kubectl get pods\`). Two or three CLI calls that answer the question is fine. Produce your result JSON immediately after.`,
-          `3. Only extend or create a checked-in helper when the task prompt explicitly asks for reusable tooling or when the same query pattern has failed before. Never build a new helper just to answer a one-off question.`,
-          `4. If you have evidence (helper output, CLI output, or artifacts), stop gathering and synthesize your final JSON. Do not refine, re-run, or polish.`,
+          `2. If no helper matches and the task needs grouping, counts, joins, normalization, pagination, retries, redaction, time-windowing, pattern extraction, or cross-source correlation, write or extend a bounded helper/script, run it, preserve its output, then interpret the result.`,
+          `3. Use raw CLI commands directly only for simple lookups where the returned output itself is enough evidence. Do not manually eyeball logs, JSON, tables, or repeated records when a small program can count or classify them.`,
+          `4. If you have evidence (helper output, script output, CLI output, or artifacts), stop gathering and synthesize your final JSON. Explain what the output means rather than pasting it.`,
           ``,
           `### Investigation Budget`,
           `You have a limited output budget. Reserve at least 30% for your final structured JSON result.`,
-          `If you have run more than 5 commands without producing evidence, you are over-engineering. Stop and answer with what you have.`,
+          `If you have run more than 5 commands without producing evidence, switch to a bounded helper/script or stop and answer with the evidence gap explicitly.`,
           `If evidence artifacts exist in the evidence directory, do not rerun helpers or launch new external queries. Read the local evidence files and the packet, then synthesize the final JSON.`,
           ``,
           `### Investigation Quality`,
+          `Prefer code-backed analysis for non-trivial evidence. The expected loop is: define the question, code or select the bounded analysis, run it, capture artifacts/scriptsRun, then interpret confidence and limitations.`,
           `Interpret command and script outputs in plain language. Do not just paste logs.`,
           `Do not convert a failed query, denied API, or helper error into "zero results". If a primary evidence path errors or stays incomplete, record that command as warning/error and use outcome "partial" or "blocked" instead of "approved".`,
           `Make a short internal plan before the first tool: name the concrete question, the primary evidence path, the stop condition, and the one follow-up check that would change your answer.`,
@@ -257,6 +258,9 @@ const renderTaskPromptBody = (input: {
       : `Use presentation to tell the orchestrator how to render the terminal result. Keep summary short and operational rather than chat-ready prose.`,
     input.state.objectiveMode === "investigation"
       ? `The answer field is the user-facing deliverable. If the user asked for a table, chart, checklist, report, totals, or exact columns, put that exact shape in answer (Markdown table preferred for tables) instead of only summarizing it in findings.`
+      : ``,
+    input.state.objectiveMode === "investigation"
+      ? `Every approved investigation must leave machine-checkable evidence: list exact evidence-producing commands in scriptsRun, and ensure findings point at labels from command output, mounted artifacts, or helper output. The controller will synthesize canonical structured evidence records from scriptsRun when helper records are absent.`
       : ``,
     input.state.objectiveMode === "investigation"
       ? `The scriptsRun field must list exact evidence-producing commands you actually ran, including repo/code commands such as rg, sed, nl, git, test commands, AWS/GCP/Datadog CLI commands, and helper commands. Do not list packet/bootstrap reads as evidence.`

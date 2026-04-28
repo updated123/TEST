@@ -173,6 +173,7 @@ export const Route = createFileRoute('/api/chat')({
             request: { trigger: body.trigger ?? 'submit-message' },
             thread: {
               threadId: body.threadId,
+              objectiveId: body.objectiveId,
               createIfMissing: body.createIfMissing,
               expectedBranchVersion: body.expectedBranchVersion,
               targetMessageId: body.messageId,
@@ -219,6 +220,7 @@ export const Route = createFileRoute('/api/chat')({
           const response = yield* orchestrator.streamChat({
             userId: authContext.userId,
             threadId: body.threadId,
+            objectiveId: body.objectiveId,
             organizationId,
             accessPolicy,
             orgPolicy,

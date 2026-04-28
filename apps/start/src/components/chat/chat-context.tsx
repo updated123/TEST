@@ -229,6 +229,7 @@ type OptimisticThreadBranchState = {
 type ChatRuntimeStatusLine = {
   readonly text: string
   readonly tone: 'muted' | 'error'
+  readonly active: boolean
 }
 
 type ChatRuntimeActivityStep = {
@@ -506,7 +507,10 @@ function buildReceiptRuntimeStatusLine(input: {
     activeRun?.displayStatus === 'syncing'
 
   if ((isTransportActive || isGenerating) && input.receiptProgressLine) {
-    return input.receiptProgressLine
+    return {
+      ...input.receiptProgressLine,
+      active: isTransportActive || input.receiptProgressLine.active,
+    }
   }
 
   if (
@@ -522,6 +526,7 @@ function buildReceiptRuntimeStatusLine(input: {
           ? `Receipt failed during ${latestRunLabel}.`
           : 'Receipt failed before the response completed.'),
       tone: 'error',
+      active: false,
     }
   }
 
@@ -531,6 +536,7 @@ function buildReceiptRuntimeStatusLine(input: {
         activeRun.currentStep?.summary ||
         'Receipt has not reported progress recently.',
       tone: 'error',
+      active: false,
     }
   }
 
@@ -548,6 +554,7 @@ function buildReceiptRuntimeStatusLine(input: {
     return {
       text: 'Sending your message to Receipt...',
       tone: 'muted',
+      active: true,
     }
   }
 
@@ -556,6 +563,7 @@ function buildReceiptRuntimeStatusLine(input: {
       return {
         text: activeRun.currentStep.summary,
         tone: 'muted',
+        active: true,
       }
     }
 
@@ -563,6 +571,7 @@ function buildReceiptRuntimeStatusLine(input: {
       return {
         text: 'Receipt finished execution and is syncing the response.',
         tone: 'muted',
+        active: true,
       }
     }
 
@@ -575,6 +584,7 @@ function buildReceiptRuntimeStatusLine(input: {
       return {
         text: 'Receipt queued the run and is waiting to start.',
         tone: 'muted',
+        active: true,
       }
     }
 
@@ -582,6 +592,7 @@ function buildReceiptRuntimeStatusLine(input: {
       return {
         text: 'Receipt finished execution and is syncing the response.',
         tone: 'muted',
+        active: true,
       }
     }
 
@@ -590,6 +601,7 @@ function buildReceiptRuntimeStatusLine(input: {
         ? `Receipt is executing ${latestRunLabel}.`
         : 'Receipt is starting the run.',
       tone: 'muted',
+      active: true,
     }
   }
 
@@ -599,6 +611,7 @@ function buildReceiptRuntimeStatusLine(input: {
         ? `Receipt is returning ${latestRunLabel} to the chat.`
         : 'Receipt is returning the response to the chat.',
       tone: 'muted',
+      active: true,
     }
   }
 
@@ -610,9 +623,18 @@ function appendReceiptProgressLine(
   next: ChatRuntimeStatusLine,
 ): readonly ChatRuntimeStatusLine[] {
   const latest = current.at(-1)
-  if (latest?.text === next.text && latest.tone === next.tone) return current
+  if (
+    latest?.text === next.text &&
+    latest.tone === next.tone &&
+    latest.active === next.active
+  ) return current
 
   return [...current, next].slice(-MAX_RECEIPT_PROGRESS_STEPS)
+}
+
+function isReceiptProgressStatusActive(status: string | undefined): boolean {
+  if (!status) return true
+  return status === 'queued' || status === 'leased' || status === 'running'
 }
 
 function runtimeToneForActivityStep(
@@ -743,6 +765,8 @@ function toUIMessageFromStoredMessage(message: {
   readonly messageId: string
   readonly role: 'user' | 'assistant' | 'system'
   readonly content: string
+  readonly status?: string
+  readonly serverError?: unknown
   readonly reasoning?: string | null
   readonly model: string
   readonly sources?:
@@ -776,7 +800,13 @@ function toUIMessageFromStoredMessage(message: {
   ) {
     parts.push({ type: 'reasoning', text: message.reasoning, state: 'done' })
   }
-  parts.push({ type: 'text', text: message.content })
+  const text =
+    message.role === 'assistant' &&
+    message.status === 'error' &&
+    message.content.trim().length === 0
+      ? resolveStoredAssistantErrorText(message.serverError)
+      : message.content
+  parts.push({ type: 'text', text })
 
   return {
     id: message.messageId,
@@ -787,6 +817,31 @@ function toUIMessageFromStoredMessage(message: {
       ...(attachments.length > 0 ? { attachments } : {}),
     },
   }
+}
+
+function resolveStoredAssistantErrorText(serverError: unknown): string {
+  if (serverError && typeof serverError === 'object') {
+    if (
+      'i18nKey' in serverError &&
+      typeof serverError.i18nKey === 'string'
+    ) {
+      return resolveChatErrorMessage(serverError.i18nKey as ChatErrorI18nKey)
+    }
+
+    if ('code' in serverError && typeof serverError.code === 'string') {
+      return resolveChatErrorMessage(serverError.code as ChatErrorI18nKey)
+    }
+
+    if (
+      'message' in serverError &&
+      typeof serverError.message === 'string' &&
+      serverError.message.trim().length > 0
+    ) {
+      return serverError.message.trim()
+    }
+  }
+
+  return resolveChatErrorMessage('error_chat_unknown')
 }
 
 function parseReceiptObjectiveAssistantMessages(
@@ -922,6 +977,8 @@ function buildCanonicalUIMessageSnapshot(input: {
     readonly branchIndex: number
     readonly created_at: number
     readonly content: string
+    readonly status?: string
+    readonly serverError?: unknown
     readonly reasoning?: string | null
     readonly model: string
     readonly sources?:
@@ -1043,9 +1100,11 @@ function areBranchSelectionsEqual(
 export function ChatProvider({
   children,
   threadId,
+  objectiveId,
 }: {
   children: ReactNode
   threadId?: string
+  objectiveId?: string
 }) {
   const navigate = useNavigate()
   const z = useZero()
@@ -1053,6 +1112,7 @@ export function ChatProvider({
   const { entitlement } = useOrgBillingSummary()
   // Mutable refs avoid stale values inside async callbacks owned by the transport hook.
   const threadIdRef = useRef<string | undefined>(threadId)
+  const objectiveIdRef = useRef<string | undefined>(objectiveId)
   const previousThreadIdRef = useRef<string | undefined>(threadId)
   const lastAppliedBranchVersionRef = useRef<number | undefined>(undefined)
   const allowShrinkOnNextBranchVersionRef = useRef(false)
@@ -1087,6 +1147,32 @@ export function ChatProvider({
     }),
     CACHE_CHAT_NAV,
   )
+  const [receiptChatContextRows] = useQuery(
+    queries.receipt.chatContextsByChatId({
+      chatId: activeThreadId ?? '__inactive_chat__',
+    }),
+    CACHE_CHAT_NAV,
+  )
+  const latestReceiptChatContextRow = useMemo(
+    () =>
+      (Array.isArray(receiptChatContextRows) ? receiptChatContextRows : [])
+        .filter((row) => row.chatId === activeThreadId)
+        .sort((left, right) => right.updatedAt - left.updatedAt)
+        .at(0),
+    [activeThreadId, receiptChatContextRows],
+  )
+  const receiptStatusContextRow =
+    latestReceiptChatContextRow ?? receiptChatContextRow
+  const activeObjectiveId =
+    objectiveId?.trim() ||
+    (receiptChatContextRow?.chatId === activeThreadId
+      ? receiptChatContextRow?.boundObjectiveId?.trim()
+      : undefined) ||
+    (latestReceiptChatContextRow?.chatId === activeThreadId
+      ? latestReceiptChatContextRow?.boundObjectiveId?.trim()
+      : undefined) ||
+    undefined
+  objectiveIdRef.current = activeObjectiveId
   const scopedThreadId =
     threadRow?.threadId && threadRow.threadId === activeThreadId
       ? activeThreadId
@@ -1232,17 +1318,21 @@ export function ChatProvider({
     [canonicalStoredMessages],
   )
   const receiptRuns = useMemo(
-    () => parseReceiptRunSnapshots(receiptChatContextRow?.contextJson),
-    [receiptChatContextRow?.contextJson],
+    () => parseReceiptRunSnapshots(receiptStatusContextRow?.contextJson),
+    [receiptStatusContextRow?.contextJson],
   )
   const receiptObjectiveAssistantMessages = useMemo(
     () =>
       parseReceiptObjectiveAssistantMessages(
-        receiptChatContextRow?.contextJson,
+        (receiptChatContextRow ?? receiptStatusContextRow)?.contextJson,
         canonicalStoredMessages,
         'receipt-server',
       ),
-    [canonicalStoredMessages, receiptChatContextRow?.contextJson],
+    [
+      canonicalStoredMessages,
+      receiptChatContextRow,
+      receiptStatusContextRow,
+    ],
   )
   const { branchCost, showBranchCost } = useMemo(
     () => buildBranchCost(canonicalStoredMessages),
@@ -1574,6 +1664,7 @@ export function ChatProvider({
           return {
             body: {
               threadId: threadIdRef.current,
+              objectiveId: objectiveIdRef.current,
               trigger: requestTrigger,
               messageId: requestMessageId,
               editedText,
@@ -1619,6 +1710,9 @@ export function ChatProvider({
       setReceiptProgressLines((current) => appendReceiptProgressLine(current, {
         text,
         tone: dataPart.data.tone === 'error' ? 'error' : 'muted',
+        active:
+          dataPart.data.tone !== 'error' &&
+          isReceiptProgressStatusActive(dataPart.data.status),
       }))
     },
     onError: (chatError) => {
@@ -1666,12 +1760,12 @@ export function ChatProvider({
             ? threadRow?.generationStatus
             : undefined,
         receiptGenerationStatus:
-          receiptChatContextRow?.chatId === activeThreadId
-            ? receiptChatContextRow?.generationStatus
+          receiptStatusContextRow?.chatId === activeThreadId
+            ? receiptStatusContextRow?.generationStatus
             : undefined,
         latestRunId:
-          receiptChatContextRow?.chatId === activeThreadId
-            ? receiptChatContextRow?.latestRunId ?? undefined
+          receiptStatusContextRow?.chatId === activeThreadId
+            ? receiptStatusContextRow?.latestRunId ?? undefined
             : undefined,
         receiptRuns,
         receiptProgressLine,
@@ -1683,9 +1777,9 @@ export function ChatProvider({
       threadRow?.threadId,
       threadRow?.generationStatus,
       activeThreadId,
-      receiptChatContextRow?.chatId,
-      receiptChatContextRow?.generationStatus,
-      receiptChatContextRow?.latestRunId,
+      receiptStatusContextRow?.chatId,
+      receiptStatusContextRow?.generationStatus,
+      receiptStatusContextRow?.latestRunId,
       receiptRuns,
       receiptProgressLine,
     ],
@@ -1698,7 +1792,8 @@ export function ChatProvider({
     if (
       latestProgress &&
       latestProgress.text === runtimeStatusLine.text &&
-      latestProgress.tone === runtimeStatusLine.tone
+      latestProgress.tone === runtimeStatusLine.tone &&
+      latestProgress.active === runtimeStatusLine.active
     ) {
       return receiptProgressLines
     }
@@ -1710,7 +1805,7 @@ export function ChatProvider({
     if (!runtimeStatusLine) return []
 
     const activeRun =
-      receiptRuns.find((run) => run.runId === receiptChatContextRow?.latestRunId) ??
+      receiptRuns.find((run) => run.runId === receiptStatusContextRow?.latestRunId) ??
       receiptRuns[0]
     const projectedSteps = activeRun?.steps.map(toRuntimeActivityStep) ?? []
     const latestProgress = receiptProgressLines.at(-1)
@@ -1721,7 +1816,12 @@ export function ChatProvider({
           label: latestProgress.tone === 'error' ? 'Failed' : 'Working',
           text: latestProgress.text,
           tone: latestProgress.tone,
-          state: latestProgress.tone === 'error' ? 'failed' : 'running',
+          state:
+            latestProgress.tone === 'error'
+              ? 'failed'
+              : latestProgress.active
+                ? 'running'
+                : 'completed',
         })
       : projectedSteps
 
@@ -1734,11 +1834,16 @@ export function ChatProvider({
         label: runtimeStatusLine.tone === 'error' ? 'Status' : 'Working',
         text: runtimeStatusLine.text,
         tone: runtimeStatusLine.tone,
-        state: runtimeStatusLine.tone === 'error' ? 'failed' : 'running',
+        state:
+          runtimeStatusLine.tone === 'error'
+            ? 'failed'
+            : runtimeStatusLine.active
+              ? 'running'
+              : 'completed',
       },
     ]
   }, [
-    receiptChatContextRow?.latestRunId,
+    receiptStatusContextRow?.latestRunId,
     receiptProgressLines,
     receiptRuns,
     runtimeStatusLine,
@@ -1893,6 +1998,7 @@ export function ChatProvider({
 
   useEffect(() => {
     threadIdRef.current = activeThreadId
+    objectiveIdRef.current = activeObjectiveId
     const previousThreadId = previousThreadIdRef.current
     const hasStoredSnapshot = storedMessagesResult.type === 'complete'
 
@@ -1936,6 +2042,7 @@ export function ChatProvider({
     status,
     storedMessagesResult.type,
     threadId,
+    activeObjectiveId,
   ])
 
   useEffect(() => {

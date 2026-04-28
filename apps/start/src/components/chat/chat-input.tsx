@@ -131,7 +131,7 @@ export function ChatInput() {
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const dragDepthRef = useRef(0)
 
-  const isReceiptRuntimeBusy = runtimeStatusLine?.tone === 'muted'
+  const isReceiptRuntimeBusy = runtimeStatusLine?.active === true
   const isBusy =
     status === 'submitted' || status === 'streaming' || isReceiptRuntimeBusy
   const composerStatus = isReceiptRuntimeBusy ? 'submitted' : status

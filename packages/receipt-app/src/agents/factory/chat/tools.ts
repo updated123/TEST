@@ -107,6 +107,18 @@ const renderProfileHandoffFinalText = (input: {
     "This chat should now follow the continuation through Receipt state.",
   ].filter(Boolean).join("\n\n");
 
+const RECENT_APP_CHAT_CONTEXT_MARKER = "Recent app chat context, oldest to newest:\n";
+
+const extractRecentAppChatContext = (problem: string): string | undefined => {
+  const text = problem.trim();
+  const markerIndex = text.indexOf(RECENT_APP_CHAT_CONTEXT_MARKER);
+  if (markerIndex < 0) return undefined;
+  const start = markerIndex + RECENT_APP_CHAT_CONTEXT_MARKER.length;
+  const userRequestIndex = text.indexOf("\n\nUser request:\n", start);
+  const content = text.slice(start, userRequestIndex >= 0 ? userRequestIndex : undefined).trim();
+  return content.length > 0 ? content : undefined;
+};
+
 const dispatchRequestedCrossProfileAssignment = (toolInput: unknown): boolean => {
   const record = asRecord(toolInput);
   return Boolean(record && Object.prototype.hasOwnProperty.call(record, "profileId"));
@@ -191,6 +203,7 @@ const renderProfileHandoffProblem = (input: {
   readonly originalProblem: string;
 }): string => {
   const userRequest = extractFactoryChatUserRequest(input.originalProblem);
+  const appChatContext = extractRecentAppChatContext(input.originalProblem);
   const sections = [
     [
       "User request:",
@@ -205,6 +218,12 @@ const renderProfileHandoffProblem = (input: {
       `Done when: ${input.doneWhen}`,
     ].join("\n"),
   ];
+  if (appChatContext) {
+    sections.push([
+      "Recent app chat context, oldest to newest:",
+      appChatContext,
+    ].join("\n"));
+  }
   if (input.evidence.length > 0) {
     sections.push([
       "Evidence:",
@@ -1025,8 +1044,10 @@ export const __factoryChatToolsInternals = {
   isExternalTargetRepo,
   looksLikeSoftwareRepoWork,
   normalizeFactoryInterventionAction,
+  extractRecentAppChatContext,
   resolveObjectiveCreateProfile,
   resolveObjectiveInterventionJob,
   renderFactoryDispatchFinalText,
+  renderProfileHandoffProblem,
   renderProfileHandoffFinalText,
 };

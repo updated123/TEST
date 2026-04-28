@@ -182,6 +182,37 @@ export const markUserEmailVerifiedByEmailEffect = Effect.fn(
     }),
 )
 
+export const markUserEmailVerifiedByUserIdEffect = Effect.fn(
+  'AuthSql.markUserEmailVerifiedByUserId',
+)(
+  (userId: string): Effect.Effect<void, unknown, PgClient.PgClient> =>
+    Effect.gen(function* () {
+      const normalizedUserId = userId.trim()
+      if (!normalizedUserId) {
+        return
+      }
+
+      const sql = yield* PgClient.PgClient
+      const [updatedUser] = yield* sql<{ email: string | null }>`
+        update "user"
+        set "emailVerified" = true
+        where id = ${normalizedUserId}
+          and "emailVerified" = false
+        returning email
+      `
+
+      const email = updatedUser?.email?.trim().toLowerCase()
+      if (!email) {
+        return
+      }
+
+      yield* sql`
+        delete from verification
+        where lower(identifier) = ${email}
+      `
+    }),
+)
+
 /**
  * Account linking moves app-owned rows from the temporary anonymous identity to
  * the final account while preserving usage counters and ownership metadata.

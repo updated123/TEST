@@ -41,7 +41,7 @@ import {
 import type { Subscription as BetterAuthStripeSubscription } from '@better-auth/stripe'
 import {
   markUserEmailVerifiedByEmailEffect,
-  readEmailVerificationStateByEmailEffect,
+  markUserEmailVerifiedByUserIdEffect,
   readOrganizationMemberRoleEffect,
   reassignAnonymousAppDataEffect,
   runAuthSqlEffect,
@@ -223,19 +223,6 @@ function isSelfHostedEmailDeliveryPath(path: string): boolean {
 
 const selfHostedAuthGuard = createAuthMiddleware(async (ctx) => {
   const path = ctx.path ?? ''
-
-  if (isEmailVerificationOtpDisabled && path === '/sign-in/email') {
-    const email = readStringRecordValue(ctx.body, 'email')
-    if (email) {
-      const isVerified = await runAuthSqlEffect(
-        readEmailVerificationStateByEmailEffect(email),
-      )
-
-      if (isVerified === false) {
-        await runAuthSqlEffect(markUserEmailVerifiedByEmailEffect(email))
-      }
-    }
-  }
 
   if (!isSelfHosted) {
     return
@@ -466,6 +453,17 @@ export const auth = betterAuth({
     session: {
       create: {
         before: async (session) => {
+          if (isEmailVerificationOtpDisabled) {
+            /**
+             * Existing accounts created before OTP was disabled are normalized
+             * only after Better Auth has accepted credentials and is creating a
+             * session. Never verify by submitted email in pre-auth middleware.
+             */
+            await runAuthSqlEffect(
+              markUserEmailVerifiedByUserIdEffect(session.userId),
+            )
+          }
+
           const organizationId = await findFirstOrganizationForUser(
             session.userId,
           )

@@ -62,6 +62,18 @@ export const receiptQueryDefinitions = {
 
       return q.one()
     }),
+    chatContextsByChatId: defineQuery(scopedChatArgs, ({ args, ctx }) => {
+      const scoped = getOrgContext(ctx)
+      let q = zql.receiptChatContextProjection
+        .where('chatId', args.chatId)
+        .where('userId', ctx.userID)
+
+      if (scoped?.organizationId) {
+        q = q.where('ownerOrgId', scoped.organizationId)
+      }
+
+      return q.orderBy('updatedAt', 'desc').limit(8)
+    }),
     sessionMessagesByChatId: defineQuery(scopedChatArgs, ({ args, ctx }) => {
       const scoped = getOrgContext(ctx)
       let q = zql.receiptSessionMessage

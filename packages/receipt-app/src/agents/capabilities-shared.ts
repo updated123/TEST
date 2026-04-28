@@ -127,6 +127,9 @@ export const capabilityInput = {
   }).passthrough(),
   sessionRead: z.object({
     target: z.string().optional(),
+    chatId: z.string().optional(),
+    threadId: z.string().optional(),
+    sessionStream: z.string().optional(),
     limit: z.number().finite().optional(),
   }).passthrough(),
   skillRead: z.object({
@@ -231,6 +234,9 @@ export const capabilityInput = {
 
 const capabilityAliases = new Map<string, string>([
   ["factory.objective", "factory.status"],
+  ["factory.thread.inspect", "session.read"],
+  ["receipt.thread.inspect", "session.read"],
+  ["thread.inspect", "session.read"],
 ]);
 
 const resolveCapabilityAlias = (id: string): string =>
@@ -249,7 +255,7 @@ export const capabilityDescriptions = {
   "memory.commit": '{"scope"?: string, "text": string, "tags"?: string[]} — Persist a new memory entry.',
   "memory.diff": '{"scope"?: string, "fromTs": number, "toTs"?: number} — List memory entries within a timestamp range.',
   "session.search": '{"query": string, "repoKey"?: string, "profileId"?: string, "sessionStream"?: string, "limit"?: number} — Search prior chat transcript messages with FTS-backed recall.',
-  "session.read": '{"target"?: string, "limit"?: number} — Read chronological transcript messages for the current chat session or a specific chat/session stream.',
+  "session.read": '{"target"?: string, "chatId"?: string, "threadId"?: string, "sessionStream"?: string, "limit"?: number} — Read chronological transcript messages for the current chat session, app thread/chat id, or a specific session stream.',
   "skill.read": '{"name": string} — Get the full parameter spec for any tool by name.',
   "agent.delegate": '{"agentId": string, "task": string, "config"?: object, "timeoutMs"?: number} — Delegate a sub-task to a specialized agent (theorem, writer, agent, axiom, inspector). Blocks until complete or timeout.',
   "agent.status": '{"jobId": string} — Check status and result of a previously delegated job.',

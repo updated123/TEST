@@ -622,7 +622,7 @@ const renderBootstrapSeedLines = (
     }
   }
   if (pack.objectiveMode === "investigation") {
-    lines.push(`Stop condition: ${pack.investigation.finalization?.stopCondition ?? "once one helper run or a small number of direct CLI calls answers the question, emit the final JSON immediately."}`);
+    lines.push(`Stop condition: ${pack.investigation.finalization?.stopCondition ?? "once helper/script/CLI evidence answers the question, interpret the output and emit the final JSON immediately; use code-backed analysis for non-trivial aggregation or correlation."}`);
     if (pack.investigation.finalization?.question) {
       lines.push(`Question to answer: ${pack.investigation.finalization.question}`);
     }

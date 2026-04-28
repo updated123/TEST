@@ -10,7 +10,7 @@ import type {
   CodexRunInput,
   CodexRunResult,
 } from "../../adapters/codex-executor";
-import { progressFromCodexJsonEvent } from "../../adapters/codex-executor";
+import { codexApiKeyAuthFileContent, progressFromCodexJsonEvent } from "../../adapters/codex-executor";
 import type {
   FactoryCheckResult,
   FactoryComputerLeaseRecord,
@@ -812,15 +812,22 @@ const readHostGitConfig = async (): Promise<{
 const readHostCodexProfile = async (): Promise<{
   readonly fragment: FactoryAuthProjectionFragment;
 }> => {
+  const hostAuthJson = await readTextIfExists(hostCodexHomePath("auth.json"));
+  const openAiApiKey = maybeString(process.env.OPENAI_API_KEY);
+  const apiKeyAuthJson = !hostAuthJson && openAiApiKey
+    ? codexApiKeyAuthFileContent(openAiApiKey)
+    : undefined;
+  const authJson = hostAuthJson || apiKeyAuthJson;
   const codexFiles = await Promise.all([
-    readTextIfExists(hostCodexHomePath("auth.json")).then((content) =>
-      content
+    Promise.resolve(
+      authJson
         ? {
             path: "~/.codex/auth.json",
-            content,
+            content: authJson,
             sensitive: true,
           }
-        : undefined),
+        : undefined,
+    ),
     readTextIfExists(hostCodexHomePath("config.toml")).then((content) =>
       content
         ? {

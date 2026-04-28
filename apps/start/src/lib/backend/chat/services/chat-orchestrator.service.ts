@@ -125,6 +125,7 @@ export type ChatOrchestratorServiceShape = {
   readonly streamChat: (input: {
     readonly userId: string
     readonly threadId: string
+    readonly objectiveId?: string
     readonly organizationId?: string
     readonly accessPolicy: ResolvedChatAccessPolicy
     readonly orgPolicy?: OrgAiPolicy
@@ -179,6 +180,7 @@ export class ChatOrchestratorService extends ServiceMap.Service<
       )(({
         userId,
         threadId,
+        objectiveId,
         organizationId,
         accessPolicy,
         orgPolicy,
@@ -220,6 +222,7 @@ export class ChatOrchestratorService extends ServiceMap.Service<
             setWideEventContext(wideEvent, {
               thread: {
                 threadId,
+                objectiveId,
                 createIfMissing,
                 expectedBranchVersion,
                 targetMessageId: messageId,
@@ -760,6 +763,11 @@ export class ChatOrchestratorService extends ServiceMap.Service<
           }) => {
             if (assistantFinalized) return
             assistantFinalized = true
+            const finalContent = input.ok
+              ? assistantBuffer.text
+              : assistantBuffer.text.trim() ||
+                input.errorMessage ||
+                GENERIC_ASSISTANT_FAILURE_MESSAGE
 
             await Effect.runPromise(
               Effect.gen(function* () {
@@ -773,7 +781,7 @@ export class ChatOrchestratorService extends ServiceMap.Service<
                   branchAnchorMessageId: assistantParentMessageId,
                   regenSourceMessageId,
                   ok: input.ok,
-                  finalContent: assistantBuffer.text,
+                  finalContent,
                   reasoning:
                     assistantBuffer.reasoning.trim().length > 0
                       ? assistantBuffer.reasoning
@@ -876,6 +884,7 @@ export class ChatOrchestratorService extends ServiceMap.Service<
             systemPrompt: effectiveMode?.definition.systemPrompt,
             requestId,
             threadId,
+            objectiveId,
             userId,
             organizationId,
             route,

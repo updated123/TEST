@@ -317,7 +317,7 @@ export function getFeatureAccessGateMessage(
 }
 
 export function getPlanEffectiveFeatures(
-  planId: WorkspacePlanId,
+  _planId: WorkspacePlanId,
 ): WorkspaceEffectiveFeatures {
   return Object.fromEntries(
     WORKSPACE_FEATURE_IDS.map((feature) => [feature, true]),
@@ -396,19 +396,19 @@ export function getWorkspaceFeatureAccessState(input: {
  * smaller number of upgrade-gated UI surfaces.
  */
 export function hasFeatureAccess(
-  feature: FeatureAccessId,
-  context: AccessContext,
+  _feature: FeatureAccessId,
+  _context: AccessContext,
 ): boolean {
   return true
 }
 
-export function isFreeTierContext(context: AccessContext): boolean {
+export function isFreeTierContext(_context: AccessContext): boolean {
   return false
 }
 
 /**
- * Free-tier users can see the full catalog, but only the allowlisted models
- * can be selected or executed.
+ * The current no-paywall contract keeps every catalog model selectable. Policy
+ * and provider-key checks still run outside this helper before execution.
  */
 export function getModelAccess(input: {
   modelId: string

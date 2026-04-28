@@ -1,0 +1,37 @@
+{
+  "id": "aws_cloudwatch_metric_probe",
+  "version": "1.0.0",
+  "provider": "aws",
+  "tags": [
+    "cloudwatch",
+    "metric",
+    "metrics",
+    "performance",
+    "latency",
+    "p95",
+    "p99",
+    "duration",
+    "throttle",
+    "throttles",
+    "error",
+    "errors",
+    "ecs",
+    "lambda",
+    "cpu",
+    "memory",
+    "saturation"
+  ],
+  "evidenceShapes": ["time_series_metrics"],
+  "description": "Probe recent CloudWatch performance metrics for Lambda functions and ECS services in one AWS region.",
+  "entrypoint": "run.py",
+  "requiredArgs": ["--region"],
+  "requiredContext": [
+    "Uses the mounted AWS profile and a single production or active region.",
+    "For vague performance prompts, run this before broad all-region resource inventory.",
+    "Keeps function and service counts bounded so metric collection remains fast and reproducible."
+  ],
+  "examples": [
+    "--profile default --region us-east-1 --hours 6 --output-dir .receipt/factory/evidence",
+    "--profile default --region us-east-1 --max-functions 10 --max-services 20 --period 300"
+  ]
+}

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import type {
   FormEventHandler,
   ReactNode,
@@ -10,24 +10,38 @@ import { ChatInput } from './chat-input'
 import {
   clearComposerDraft,
   getComposerDraftValue,
+  setComposerDraft,
 } from './composer-draft-store'
 
 const addFilesMock = vi.fn()
-const { embeddingFlagState } = vi.hoisted(() => ({
-  embeddingFlagState: {
-    enabled: true,
-  },
-}))
+const { chatMessagesState, embeddingFlagState, sendMessageMock } = vi.hoisted(
+  () => ({
+    chatMessagesState: {
+      runtimeStatusLine: undefined as
+        | {
+            readonly text: string
+            readonly tone: 'muted' | 'error'
+            readonly active: boolean
+          }
+        | undefined,
+    },
+    embeddingFlagState: {
+      enabled: true,
+    },
+    sendMessageMock: vi.fn(async () => undefined),
+  }),
+)
 
 vi.mock('./chat-context', () => ({
   useChatMessages: () => ({
     branchCost: 0,
     latestAssistantUsage: undefined,
     messages: [],
+    runtimeStatusLine: chatMessagesState.runtimeStatusLine,
     showBranchCost: false,
   }),
   useChatComposer: () => ({
-    sendMessage: vi.fn(),
+    sendMessage: sendMessageMock,
     status: 'ready',
     error: null,
     visibleModels: [],
@@ -123,12 +137,16 @@ vi.mock('../../hooks/chat/upload/use-file-attachments', () => ({
 describe('ChatInput paste-to-attachment behavior', () => {
   beforeEach(() => {
     addFilesMock.mockReset()
+    sendMessageMock.mockClear()
+    chatMessagesState.runtimeStatusLine = undefined
     embeddingFlagState.enabled = true
     clearComposerDraft()
   })
 
   afterEach(() => {
-    clearComposerDraft()
+    act(() => {
+      clearComposerDraft()
+    })
   })
 
   it('converts long plain-text paste into a synthetic txt file', () => {
@@ -206,6 +224,48 @@ describe('ChatInput paste-to-attachment behavior', () => {
 
     expect(event.defaultPrevented).toBe(false)
     expect(addFilesMock).not.toHaveBeenCalled()
+  })
+
+  it('allows follow-up submission after terminal Receipt runtime status', async () => {
+    chatMessagesState.runtimeStatusLine = {
+      text: 'Factory objective blocked: AWS denied events:ListRules.',
+      tone: 'muted',
+      active: false,
+    }
+    setComposerDraft('what can we still infer?')
+
+    render(<ChatInput />)
+
+    const form = screen.getByRole('textbox').closest('form')
+    expect(form).not.toBeNull()
+    await act(async () => {
+      fireEvent.submit(form!)
+    })
+
+    expect(sendMessageMock).toHaveBeenCalledWith({
+      text: 'what can we still infer?',
+      attachments: undefined,
+      attachmentManifest: undefined,
+    })
+  })
+
+  it('blocks follow-up submission while Receipt runtime status is active', async () => {
+    chatMessagesState.runtimeStatusLine = {
+      text: 'Receipt job is running.',
+      tone: 'muted',
+      active: true,
+    }
+    setComposerDraft('send too early')
+
+    render(<ChatInput />)
+
+    const form = screen.getByRole('textbox').closest('form')
+    expect(form).not.toBeNull()
+    await act(async () => {
+      fireEvent.submit(form!)
+    })
+
+    expect(sendMessageMock).not.toHaveBeenCalled()
   })
 })
 

@@ -4,6 +4,7 @@ import type { FactoryCloudExecutionContext } from "./factory-cloud-context";
 const HELPER_RUNNER = "skills/factory-helper-runtime/runner.py";
 const INVENTORY_PROMPT_RE = /\b(how many|count|list|show|inventory|enumerate|what are|which)\b/i;
 const COST_PROMPT_RE = /\b(cost|costs|pricing|price|spend)\b/i;
+const PERFORMANCE_PROMPT_RE = /\b(perf|performance|latency|slow|bottleneck|optimi[sz]e|improvement|throughput|saturation|p95|p99)\b/i;
 const AWS_MULTI_SERVICE_RE = /\b(ec2|ebs|snapshot|snapshots|s3|rds|nat|load balancer|load balancers|elb|cloudwatch|eks|elastic ip|elastic ips)\b/gi;
 const CLOUD_CONTEXT_HINT_RE = /\b(?:aws|gcp|azure|cloud\b|ec2|s3|rds|lambda|eks|ecr|ecs|iam|vpc|route53|cloudformation|cloudwatch|bigquery|pubsub|gcloud|google cloud|terraform|kubernetes|k8s|helm)\b/i;
 const FAIL_FAST_DENIED_RE = /fail fast if any aws cli call is denied and report exact error\.?/i;
@@ -64,14 +65,16 @@ export const renderInfrastructureTaskExecutionGuidance = (input: {
         : undefined);
   const generic = [
     `## Helper-First Execution`,
-    `For infrastructure CLI investigations, prefer a checked-in helper over ad hoc one-off commands or a task-local script.`,
+    `For infrastructure CLI investigations, prefer checked-in helper code over ad hoc one-off commands or a task-local script whenever analysis is more than a simple lookup.`,
     `For vague prompts such as "show me something interesting", decide one concrete selection rule, one primary evidence source, and one stop condition before the first cloud command.`,
     `After reading AGENTS.md, the task packet, the memory context/objective summaries, and the mounted helper skills, stop bootstrap and run the best matching checked-in helper. Do not keep exploring unrelated repo files for a simple cloud inventory task.`,
     `Run helpers through \`python3 ${HELPER_RUNNER} run --provider ${provider ?? "<provider>"} --json <helper-id> -- ...\` and base the report on the helper output rather than memory or speculation.`,
     `Use one primary evidence path. Only widen the investigation to a second service when the first path is empty, contradictory, or permission-blocked.`,
-    `If the helper succeeds and gives enough evidence to answer the task, stop immediately and return the final JSON result. Do not spend extra turns reformatting already-valid CLI JSON, re-checking git status, or doing optional follow-up probes.`,
+    `For performance or optimization prompts, start with 3-5 direct high-signal measurements for the likely top services and production region before doing broad inventory: latency percentiles, errors/throttles, CPU/memory saturation, desired-vs-running counts, and recent restart or 5xx signals.`,
+    `If the helper succeeds and gives enough evidence to answer the task, interpret the machine-readable output and return the final JSON result. Do not spend extra turns reformatting already-valid CLI JSON, re-checking git status, or doing optional follow-up probes.`,
     `Only rerun a helper or switch helpers to fix a concrete scope, auth, parsing, or redaction issue. Do not keep iterating once you already have a valid finding.`,
     `If the helper catalog misses the required behavior and the contract is clear enough, use the mounted helper authoring skill to add or extend a checked-in helper under \`skills/factory-helper-runtime/catalog/\`, then run it instead of stopping at a no-helper result.`,
+    `Create or extend helper code when the investigation needs pagination, joins, grouping, counts, correlation, time windows, pattern extraction, retries, or redaction; raw CLI is only enough for simple reads.`,
     `Never print or persist raw secret, token, password, API key, or credential values in stdout, stderr, artifacts, or the final JSON. Report presence, source, and impact, but redact the value itself.`,
     `Treat successful helper JSON output as sufficient machine-readable evidence unless the task explicitly asks for a different format.`,
     `Record the helper runner command in report.scriptsRun so the operator can rerun the exact evidence path.`,
@@ -82,12 +85,18 @@ export const renderInfrastructureTaskExecutionGuidance = (input: {
     ...(provider === "aws"
       ? [
           `For AWS tasks, prefer the checked-in \`aws_account_scope\` and \`aws_region_scope\` helpers when account or region scope is part of the evidence path.`,
+          `For AWS performance work, prefer CloudWatch metric-data queries scoped to the active production region and named Lambda/ECS/API/ALB resources before expanding to all-region resource inventory.`,
           `Prefer fail-fast AWS CLI settings like \`AWS_PAGER=''\`, \`AWS_MAX_ATTEMPTS=1\`, \`AWS_RETRY_MODE=standard\`, and \`AWS_EC2_METADATA_DISABLED=true\`.`,
           `Treat a successful \`sts get-caller-identity\` as proof of mounted account scope only, not proof that every downstream AWS service API is authorized.`,
           `For region-scoped AWS inventory, do not blindly loop raw \`aws ec2 describe-regions --all-regions\` output.`,
           `Use the mounted AWS region scope from the context pack when present, or run the checked-in \`aws_region_scope\` helper first to discover the current account's queryable EC2 regions.`,
           `Treat \`not-opted-in\` regions as skipped scope, not as a global credential failure, and report skipped regions separately when they matter to the investigation.`,
           `For broad multi-service AWS inventory, capture exact per-service \`AccessDenied\` results and continue with the remaining allowed services when the denied API is not central to the task. Only stop immediately on account-scope/auth failures, region-scope discovery failures, or when the denied service is the core requested evidence.`,
+        ]
+      : []),
+    ...(PERFORMANCE_PROMPT_RE.test(input.cloudExecutionContext.summary)
+      ? [
+          `The mounted cloud context mentions performance-sensitive terms; keep inventory bounded unless direct metrics are empty or inconclusive.`,
         ]
       : []),
   ];

@@ -1,0 +1,37 @@
+{
+  "id": "aws_cloudwatch_log_analysis",
+  "version": "1.0.0",
+  "provider": "aws",
+  "tags": [
+    "log",
+    "logs",
+    "loggroup",
+    "loggroups",
+    "cloudwatch",
+    "analysis",
+    "analyze",
+    "error",
+    "errors",
+    "failure",
+    "failures",
+    "pattern",
+    "patterns",
+    "count",
+    "counts",
+    "severity",
+    "timestamp",
+    "time-window"
+  ],
+  "description": "Analyze bounded CloudWatch log events across one or more log groups, producing counts, repeated patterns, severity buckets, time buckets, and redacted samples.",
+  "entrypoint": "run.py",
+  "requiredArgs": ["--region plus --log-group-name or --log-group-prefix"],
+  "requiredContext": [
+    "Requires real CloudWatch log group names or a concrete log group prefix from the operator request or prior helper output.",
+    "Use --regions or --all-regions only when the scope is intentionally broader than one region.",
+    "Keep --limit-per-group and --max-events-total bounded so analysis is reproducible and does not over-query CloudWatch Logs."
+  ],
+  "examples": [
+    "--region us-west-2 --log-group-name /aws/lambda/my-function --start-minutes-ago 120 --limit-per-group 500",
+    "--regions us-east-1,us-west-2 --log-group-prefix /ecs/app --filter-pattern ERROR --max-log-groups 10"
+  ]
+}

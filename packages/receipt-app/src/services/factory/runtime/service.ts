@@ -164,6 +164,7 @@ import {
 import {
   buildFallbackInvestigationSemanticResult,
   buildInvestigationReport,
+  buildScriptRunEvidenceRecords,
   extractInvestigationHelperEvidence,
   hasHelperEvidence,
   isDirectInvestigationEvidenceCommand,
@@ -8211,11 +8212,23 @@ export class FactoryService {
               !report.scriptsRun.some((existing) => existing.command === item.command)),
           ],
         };
+    const reportWithStructuredEvidence: FactoryInvestigationReport =
+      reportWithRawScripts.evidenceRecords?.length || reportWithRawScripts.scriptsRun.length === 0
+        ? reportWithRawScripts
+        : {
+            ...reportWithRawScripts,
+            evidenceRecords: buildScriptRunEvidenceRecords({
+              objectiveId: payload.objectiveId,
+              taskId: payload.taskId,
+              scriptsRun: reportWithRawScripts.scriptsRun,
+              timestamp: completedAt,
+            }),
+          };
     const completion = buildDefaultTaskCompletion({
       summary: semantic.conclusion,
       workerArtifacts: helperArtifacts,
-      scriptsRun: reportWithRawScripts.scriptsRun,
-      report: reportWithRawScripts,
+      scriptsRun: reportWithStructuredEvidence.scriptsRun,
+      report: reportWithStructuredEvidence,
     });
     const normalizedCompletion = normalizeTaskCompletionRecord(rawResult.completion, completion);
     const requiresStrictInvestigationEvidence = payload.profile.rootProfileId === "infrastructure" && (
@@ -8230,10 +8243,10 @@ export class FactoryService {
       objectiveMode: "investigation",
       outcome,
       completion: normalizedCompletion,
-      scriptsRun: reportWithRawScripts.scriptsRun,
+      scriptsRun: reportWithStructuredEvidence.scriptsRun,
       hasStructuredReport: true,
-      reportIncludesEvidenceRecords: Boolean(reportWithRawScripts.evidenceRecords?.length),
-      reportEvidenceRecords: reportWithRawScripts.evidenceRecords,
+      reportIncludesEvidenceRecords: Boolean(reportWithStructuredEvidence.evidenceRecords?.length),
+      reportEvidenceRecords: reportWithStructuredEvidence.evidenceRecords,
       requireStructuredEvidenceRecords: requiresStrictInvestigationEvidence,
       requireInvestigationScriptsRun: requiresStrictInvestigationEvidence,
     });
@@ -8277,7 +8290,7 @@ export class FactoryService {
       payload,
       task.prompt,
       {
-        report: reportWithRawScripts,
+        report: reportWithStructuredEvidence,
         artifacts: helperArtifacts,
         summary: semantic.conclusion,
         observations: semantic.uncertainties,
@@ -8290,7 +8303,7 @@ export class FactoryService {
       objectiveId: payload.objectiveId,
       taskId: payload.taskId,
       candidateId: payload.candidateId,
-      report: reportWithRawScripts,
+      report: reportWithStructuredEvidence,
       executionState: finalizedEvidenceState,
       artifactPaths: helperArtifacts.flatMap((item) => {
         const rawPath = optionalTrimmedString(item.path);
@@ -8304,7 +8317,7 @@ export class FactoryService {
       updatedAt: completedAt,
     });
     const canonicalReport: FactoryInvestigationReport = {
-      ...reportWithRawScripts,
+      ...reportWithStructuredEvidence,
       evidenceRecords: canonicalEvidenceBundle.evidence_records,
       scriptsRun: canonicalEvidenceBundle.scripts_run,
     };

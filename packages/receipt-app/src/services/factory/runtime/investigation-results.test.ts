@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "bun:test";
 
 import {
+  buildScriptRunEvidenceRecords,
   extractInvestigationHelperEvidence,
   isDirectInvestigationEvidenceCommand,
 } from "./investigation-results";
@@ -21,6 +22,25 @@ afterEach(async () => {
 });
 
 describe("investigation helper evidence extraction", () => {
+  it("builds structured records from worker-reported scripts when telemetry records are missing", () => {
+    const records = buildScriptRunEvidenceRecords({
+      objectiveId: "objective_test",
+      taskId: "task_01",
+      timestamp: 1000,
+      scriptsRun: [{
+        command: "python3 skills/factory-helper-runtime/runner.py run --provider aws --json aws_account_scope -- --profile default",
+        summary: "Captured the active AWS caller identity and CLI profile context.",
+        status: "ok",
+      }],
+    });
+
+    expect(records).toHaveLength(1);
+    expect(records[0]?.tool_name).toBe("worker_reported_script_run");
+    expect(records[0]?.command_or_api).toContain("aws_account_scope");
+    expect(records[0]?.outputs.summary).toContain("caller identity");
+    expect(records[0]?.summary_metrics.script_count).toBe(1);
+  });
+
   it("classifies bootstrap reads separately from evidence-producing commands", () => {
     expect(isDirectInvestigationEvidenceCommand("sed -n '1,220p' .receipt/factory/task_06.context.md")).toBe(false);
     expect(isDirectInvestigationEvidenceCommand("sed -n '1,260p' .receipt/factory/task_06.context-pack.json")).toBe(false);

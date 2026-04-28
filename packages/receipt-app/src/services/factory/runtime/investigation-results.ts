@@ -199,6 +199,34 @@ export const hasHelperEvidence = (input: {
     || input.scriptsRun.length > 0,
   );
 
+export const buildScriptRunEvidenceRecords = (input: {
+  readonly objectiveId: string;
+  readonly taskId: string;
+  readonly scriptsRun: ReadonlyArray<FactoryExecutionScriptRun>;
+  readonly timestamp?: number;
+  readonly source?: string;
+}): ReadonlyArray<FactoryEvidenceRecord> =>
+  input.scriptsRun.map((script, index) => ({
+    objective_id: input.objectiveId,
+    task_id: input.taskId,
+    timestamp: (input.timestamp ?? Date.now()) + index,
+    tool_name: "worker_reported_script_run",
+    command_or_api: script.command,
+    inputs: {
+      source: input.source ?? "worker_result_scriptsRun",
+      telemetry_recovered: false,
+    },
+    outputs: {
+      status: script.status ?? "ok",
+      summary: script.summary ?? "",
+    },
+    summary_metrics: {
+      script_index: index + 1,
+      script_count: input.scriptsRun.length,
+      has_summary: Boolean(script.summary?.trim()),
+    },
+  }));
+
 export const buildInvestigationTelemetryScriptsRun = (
   telemetry: Record<string, unknown> | undefined,
 ): ReadonlyArray<FactoryExecutionScriptRun> => {

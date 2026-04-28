@@ -14,8 +14,10 @@ import {
   initialMemoryState,
   reduceMemory,
   type MemoryCmd,
+  type MemoryEntry,
   type MemoryEvent,
   type MemoryState,
+  type MemoryTools,
 } from "../../src/adapters/memory-tools";
 import type { DelegationTools } from "../../src/adapters/delegation";
 import { runAgent } from "../../src/agents/agent";
@@ -25,6 +27,7 @@ import { decide as decideAgent, initial as initialAgent, reduce as reduceAgent, 
 import {
   commitUserPreference,
   loadConversationProjection,
+  summarizeUserPreferences,
 } from "../../src/services/conversation-memory";
 import {
   factoryChatSessionStream,
@@ -248,4 +251,79 @@ test("conversation memory centralization: one stored preference/session state dr
 
   const read = await runCli(repoRoot, ["sessions", "read", "prior_chat"]);
   expect(JSON.stringify(read)).toContain("Set up PostgreSQL on port 5433 for staging.");
+});
+
+test("conversation memory centralization: preference summaries skip profile scopes by default", async () => {
+  const readScopes: string[] = [];
+  const entries: MemoryEntry[] = [{
+    id: "pref_1",
+    scope: "repos/demo/users/default/preferences",
+    text: "Keep infrastructure answers evidence-led.",
+    tags: ["user-preference"],
+    ts: 1,
+  }];
+  const memoryTools: MemoryTools = {
+    read: async (input) => {
+      readScopes.push(input.scope);
+      return input.scope.endsWith("/preferences") ? entries.filter((entry) => entry.scope === input.scope) : [];
+    },
+    search: async () => [],
+    summarize: async () => ({ summary: "", entries: [] }),
+    commit: async (input) => ({
+      id: "committed",
+      scope: input.scope,
+      text: input.text,
+      tags: input.tags,
+      meta: input.meta,
+      ts: 1,
+    }),
+    diff: async () => [],
+    reindex: async () => 0,
+  };
+
+  const summary = await summarizeUserPreferences({
+    memoryTools,
+    repoKey: "demo",
+    runId: "run_01",
+    actor: "test",
+  });
+
+  expect(summary).toContain("Keep infrastructure answers evidence-led.");
+  expect(readScopes).toEqual([
+    "repos/demo/users/default/preferences",
+    "users/default/preferences",
+  ]);
+});
+
+test("conversation memory centralization: inferred near-duplicate preferences reuse existing entries", async () => {
+  const repoRoot = await initGitRepo(await createTempDir("receipt-conversation-memory-dedupe-repo"));
+  const dataDir = path.join(repoRoot, ".receipt", "data");
+  await fs.mkdir(dataDir, { recursive: true });
+  const memoryRuntime = createMemoryRuntime(dataDir);
+  const memoryTools = createMemoryTools({ dir: dataDir, runtime: memoryRuntime });
+  const repoKey = repoKeyForRoot(repoRoot);
+
+  const first = await commitUserPreference({
+    memoryTools,
+    repoKey,
+    text: "User prefers AWS usage and cost answers to lead with concrete service-level evidence instead of generic billing advice.",
+    source: "model_inference",
+    runId: "run_01",
+    actor: "test",
+  });
+  const second = await commitUserPreference({
+    memoryTools,
+    repoKey,
+    text: "User prefers AWS spend or usage breakdowns to report concrete service/product-level evidence, confidence, and caveats, not generic billing guidance.",
+    source: "model_inference",
+    runId: "run_02",
+    actor: "test",
+  });
+
+  expect(second?.id).toBe(first?.id);
+  const listed = await memoryTools.read({
+    scope: `repos/${repoKey}/users/default/preferences`,
+    limit: 100,
+  });
+  expect(listed).toHaveLength(1);
 });

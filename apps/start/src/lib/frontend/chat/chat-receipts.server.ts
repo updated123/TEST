@@ -1,5 +1,8 @@
 import { getRequestHeaders } from '@tanstack/react-start/server'
+import { PgClient } from '@effect/sql-pg'
+import { Effect } from 'effect'
 import { getSessionFromHeaders } from '@/lib/backend/auth/services/server-session.service'
+import { runUpstreamPostgresEffect } from '@/lib/backend/server-effect/runtime/upstream-postgres-runtime'
 import {
   appChatSessionStream,
   buildReceiptTimeline,
@@ -35,6 +38,10 @@ type ParsedAppChatContext = {
     readonly sessionStream?: string
     readonly runStreams?: readonly string[]
   }
+}
+
+type AuthorizedThreadRow = {
+  readonly ownerOrgId: string | null
 }
 
 function trimText(value: string, maxLength = 220): string {
@@ -209,13 +216,76 @@ function readChatProjection(threadId: string): ChatContextProjectionRow | null {
   )
 }
 
+function canReadThreadInSession(input: {
+  readonly threadOwnerOrgId?: string | null
+  readonly activeOrganizationId?: string | null
+}): boolean {
+  const threadOwnerOrgId = input.threadOwnerOrgId?.trim()
+  const activeOrganizationId = input.activeOrganizationId?.trim()
+
+  if (activeOrganizationId) {
+    return threadOwnerOrgId === activeOrganizationId
+  }
+
+  return !threadOwnerOrgId
+}
+
+const readAuthorizedThreadEffect = Effect.fn(
+  'ChatReceipts.readAuthorizedThread',
+)(
+  (input: {
+    readonly threadId: string
+    readonly userId: string
+    readonly activeOrganizationId?: string | null
+  }): Effect.Effect<boolean, unknown, PgClient.PgClient> =>
+    Effect.gen(function* () {
+      const threadId = input.threadId.trim()
+      const userId = input.userId.trim()
+      if (!threadId || !userId) {
+        return false
+      }
+
+      const sql = yield* PgClient.PgClient
+      const [row] = yield* sql<AuthorizedThreadRow>`
+        select owner_org_id as "ownerOrgId"
+        from threads
+        where thread_id = ${threadId}
+          and user_id = ${userId}
+        limit 1
+      `
+
+      return row
+        ? canReadThreadInSession({
+            threadOwnerOrgId: row.ownerOrgId,
+            activeOrganizationId: input.activeOrganizationId,
+          })
+        : false
+    }),
+)
+
 export async function getChatReceiptViewerDataAction(
   input: ChatReceiptViewerInput,
 ): Promise<ChatReceiptViewerData | null> {
   const session = await getSessionFromHeaders(getRequestHeaders())
   const userId = session?.user.id?.trim()
 
-  if (!userId) {
+  if (!session || !userId) {
+    return null
+  }
+
+  /**
+   * Raw Receipt streams live outside the app database, so the viewer must
+   * authorize against the app-owned thread row before touching Receipt storage.
+   */
+  const canReadReceipts = await runUpstreamPostgresEffect(
+    readAuthorizedThreadEffect({
+      threadId: input.threadId,
+      userId,
+      activeOrganizationId: session.session.activeOrganizationId,
+    }),
+  )
+
+  if (!canReadReceipts) {
     return null
   }
 

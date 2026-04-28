@@ -9,7 +9,9 @@ import {
   readReceiptsByStream,
 } from "../../../db/client";
 import {
+  analyzeReceiptStream,
   buildReceiptTimeline,
+  type ReceiptViewMode,
   type ReceiptStreamInfo,
   type ReceiptRecord,
 } from "../../../adapters/receipt-tools";
@@ -18,7 +20,19 @@ import {
   receiptRecordsHtml,
   receiptShell,
   receiptSideHtml,
+  receiptViewHtml,
 } from "../../../views/receipt";
+
+const parseReceiptView = (value: string | null | undefined): ReceiptViewMode => {
+  switch (value) {
+    case "timeline":
+    case "raw":
+    case "health":
+      return value;
+    default:
+      return "graph";
+  }
+};
 
 export const registerReceiptRoutes = (input: {
   readonly app: Hono;
@@ -58,14 +72,62 @@ export const registerReceiptRoutes = (input: {
     };
   });
 
+  const renderReceiptView = (opts: {
+    readonly file?: string;
+    readonly view: ReceiptViewMode;
+    readonly order: "asc" | "desc";
+    readonly limit: number;
+    readonly depth: number;
+  }): string => {
+    if (!opts.file) {
+      return receiptViewHtml({
+        selected: undefined,
+        view: opts.view,
+        order: opts.order,
+        limit: opts.limit,
+        depth: opts.depth,
+        records: [],
+        total: 0,
+      });
+    }
+
+    const total = countReceiptsInStream(receiptDb, opts.file);
+    if (total === 0) return `<div class="empty">Stream not found.</div>`;
+
+    const windowRows = readReceiptsByStream(receiptDb, opts.file, { order: opts.order, limit: opts.limit });
+    const analysisRows = opts.view === "raw"
+      ? []
+      : readReceiptsByStream(receiptDb, opts.file, { order: "asc", limit: Math.min(total, 5000) });
+
+    return receiptViewHtml({
+      selected: opts.file,
+      view: opts.view,
+      order: opts.order,
+      limit: opts.limit,
+      depth: opts.depth,
+      records: dbReceiptsToRecords(opts.file, windowRows),
+      analysis: opts.view === "raw" ? undefined : analyzeReceiptStream(dbReceiptsToRecords(opts.file, analysisRows)),
+      total,
+    });
+  };
+
   app.get("/receipt", async (c) => {
     const file = c.req.query("file") ?? "";
     const order = parseOrder(c.req.query("order"));
     const limit = parseLimit(c.req.query("limit"));
     const depth = parseInspectorDepth(c.req.query("depth"));
+    const view = parseReceiptView(c.req.query("view"));
     const files = dbStreamsToStreamInfo(listReceiptStreams(receiptDb));
     const selected = files.find((entry) => entry.name === file)?.name ?? files[0]?.name;
-    return html(receiptShell({ selected, limit, order, depth }));
+    return html(receiptShell({
+      selected,
+      limit,
+      order,
+      depth,
+      view,
+      initialFoldsHtml: receiptFoldsHtml(files, selected, order, limit, depth, view),
+      initialViewHtml: renderReceiptView({ file: selected, view, order, limit, depth }),
+    }));
   });
 
   app.get("/receipt/island/folds", async (c) => {
@@ -73,12 +135,14 @@ export const registerReceiptRoutes = (input: {
     const order = parseOrder(c.req.query("order"));
     const limit = parseLimit(c.req.query("limit"));
     const depth = parseInspectorDepth(c.req.query("depth"));
+    const view = parseReceiptView(c.req.query("view"));
     return html(receiptFoldsHtml(
       dbStreamsToStreamInfo(listReceiptStreams(receiptDb)),
       selected,
       order,
       limit,
       depth,
+      view,
     ));
   });
 
@@ -98,17 +162,27 @@ export const registerReceiptRoutes = (input: {
     }));
   });
 
+  app.get("/receipt/island/view", async (c) => {
+    const file = c.req.query("file") ?? "";
+    const view = parseReceiptView(c.req.query("view"));
+    const order = parseOrder(c.req.query("order"));
+    const limit = parseLimit(c.req.query("limit"));
+    const depth = parseInspectorDepth(c.req.query("depth"));
+    return html(renderReceiptView({ file, view, order, limit, depth }));
+  });
+
   app.get("/receipt/island/side", async (c) => {
     const file = c.req.query("file") ?? "";
     const order = parseOrder(c.req.query("order"));
     const limit = parseLimit(c.req.query("limit"));
     const depth = parseInspectorDepth(c.req.query("depth"));
+    const view = parseReceiptView(c.req.query("view"));
     if (!file) {
-      return html(receiptSideHtml({ selected: undefined, order, limit, depth, total: 0, shown: 0 }));
+      return html(receiptSideHtml({ selected: undefined, order, limit, depth, view, total: 0, shown: 0 }));
     }
     const total = countReceiptsInStream(receiptDb, file);
     if (total === 0) {
-      return html(receiptSideHtml({ selected: file, order, limit, depth, total: 0, shown: 0 }));
+      return html(receiptSideHtml({ selected: file, order, limit, depth, view, total: 0, shown: 0 }));
     }
     const rows = readReceiptsByStream(receiptDb, file, { order, limit });
     const records = dbReceiptsToRecords(file, rows);
@@ -117,6 +191,7 @@ export const registerReceiptRoutes = (input: {
       order,
       limit,
       depth,
+      view,
       total,
       shown: records.length,
       timeline: buildReceiptTimeline(records, depth),

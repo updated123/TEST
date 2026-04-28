@@ -3,6 +3,19 @@ import { act, fireEvent, render } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatProvider, useChat } from './chat-context'
 
+const aiMockState = vi.hoisted(() => ({
+  transports: [] as Array<{
+    __options: {
+      prepareSendMessagesRequest: (input: {
+        messages: unknown[]
+        trigger?: string
+        messageId?: string
+        body?: unknown
+      }) => { body: Record<string, unknown> }
+    }
+  }>,
+}))
+
 type UseAIChatResult = {
   messages: unknown[]
   status: 'ready' | 'submitted' | 'streaming' | 'error'
@@ -55,8 +68,19 @@ const queryState = {
     branchIndex: number
     created_at: number
     content: string
+    status?: string
+    serverError?: unknown
     reasoning?: string | null
     model: string
+  }>,
+  receiptChatContextRows: [] as Array<{
+    chatId: string
+    profileId: string
+    updatedAt: number
+    generationStatus: string
+    latestRunId?: string
+    boundObjectiveId?: string
+    contextJson: unknown
   }>,
 }
 const useAIChatMock = vi.fn((input: { id: string }) => {
@@ -90,6 +114,16 @@ vi.mock('@rocicorp/zero/react', () => ({
 
 vi.mock('@ai-sdk/react', () => ({
   useChat: (input: { id: string }) => useAIChatMock(input),
+}))
+
+vi.mock('ai', () => ({
+  DefaultChatTransport: vi.fn(
+    (options: (typeof aiMockState.transports)[number]['__options']) => {
+    const transport = { __options: options }
+    aiMockState.transports.push(transport)
+    return transport
+    },
+  ),
 }))
 
 vi.mock('./thread-status-store', () => ({
@@ -142,6 +176,10 @@ vi.mock('@/integrations/zero', () => ({
     receipt: {
       chatContextByChatId: (args: Record<string, unknown>) => ({
         __type: 'receiptChatContextByChatId',
+        args,
+      }),
+      chatContextsByChatId: (args: Record<string, unknown>) => ({
+        __type: 'receiptChatContextsByChatId',
         args,
       }),
     },
@@ -306,12 +344,27 @@ function ContextWindowModeConsumer() {
   )
 }
 
+function MessagesConsumer() {
+  const { messages } = useChat()
+  return (
+    <output data-testid="messages">
+      {messages.map((message) =>
+        message.parts
+          .filter((part) => part.type === 'text')
+          .map((part) => part.text)
+          .join('\n'),
+      ).join('\n---\n')}
+    </output>
+  )
+}
+
 describe('ChatProvider', () => {
   const mockedThreadId = '00000000-0000-0000-0000-000000000001'
 
   beforeEach(() => {
     document.body.innerHTML = ''
     sessions.clear()
+    aiMockState.transports = []
     useAIChatMock.mockClear()
     navigateMock.mockClear()
     zeroMutateMock.mockClear()
@@ -342,7 +395,17 @@ describe('ChatProvider', () => {
           ]
         }
         if (query?.__type === 'receiptChatContextByChatId') {
-          return [undefined, { type: 'complete' as const }]
+          return [
+            queryState.receiptChatContextRows.find(
+              (row) =>
+                row.chatId === query.args?.chatId &&
+                row.profileId === 'app-chat',
+            ),
+            { type: 'complete' as const },
+          ]
+        }
+        if (query?.__type === 'receiptChatContextsByChatId') {
+          return [queryState.receiptChatContextRows, { type: 'complete' as const }]
         }
         return [[], { type: 'complete' as const }]
       },
@@ -350,6 +413,7 @@ describe('ChatProvider', () => {
     queryState.orgPolicyRow = undefined
     queryState.threadRow = undefined
     queryState.storedMessages = []
+    queryState.receiptChatContextRows = []
     vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
     vi.spyOn(crypto, 'randomUUID').mockReturnValue(mockedThreadId)
   })
@@ -493,6 +557,185 @@ describe('ChatProvider', () => {
     expect(sessions.get(`chat-ui:${threadId}`)?.resumeStream).toHaveBeenCalledTimes(
       1,
     )
+  })
+
+  it('hydrates persisted empty assistant errors from server_error text', async () => {
+    const threadId = 'thread-empty-error'
+    queryState.threadRow = {
+      id: 'thread-row-empty-error',
+      threadId,
+      userId: 'user-1',
+      title: 'Thread',
+      createdAt: 1,
+      updatedAt: 2,
+      lastMessageAt: 2,
+      generationStatus: 'failed',
+      model: 'gpt-test',
+      pinned: false,
+      activeChildByParent: {
+        u1: 'a1',
+      },
+      branchVersion: 1,
+      ownerOrgId: '__missing_org__',
+      disabledToolKeys: [],
+      contextWindowMode: 'standard',
+    }
+    queryState.storedMessages = [
+      {
+        messageId: 'u1',
+        role: 'user',
+        branchIndex: 1,
+        created_at: 1,
+        content: 'continue',
+        model: 'gpt-test',
+      },
+      {
+        messageId: 'a1',
+        role: 'assistant',
+        parentMessageId: 'u1',
+        branchIndex: 1,
+        created_at: 2,
+        content: '',
+        status: 'error',
+        serverError: {
+          message: 'Receipt stopped before completing this response.',
+        },
+        model: 'gpt-test',
+      },
+    ]
+
+    render(
+      <ChatProvider threadId={threadId}>
+        <MessagesConsumer />
+      </ChatProvider>,
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const session = sessions.get(`chat-ui:${threadId}`)
+    const hydrated = session?.setMessages.mock.calls.at(-1)?.[0]
+
+    expect(JSON.stringify(hydrated)).toContain(
+      'Receipt stopped before completing this response.',
+    )
+  })
+
+  it('propagates the app-chat bound objective into the next request body', () => {
+    const threadId = 'thread-bound-objective'
+    queryState.threadRow = {
+      id: 'thread-row-bound-objective',
+      threadId,
+      userId: 'user-1',
+      title: 'Thread',
+      createdAt: 1,
+      updatedAt: 2,
+      lastMessageAt: 2,
+      generationStatus: 'idle',
+      model: 'gpt-test',
+      pinned: false,
+      activeChildByParent: {},
+      branchVersion: 4,
+      ownerOrgId: '__missing_org__',
+      disabledToolKeys: [],
+      contextWindowMode: 'standard',
+    }
+    queryState.receiptChatContextRows = [
+      {
+        chatId: threadId,
+        profileId: 'generalist',
+        updatedAt: 20,
+        generationStatus: 'failed',
+        contextJson: {},
+      },
+      {
+        chatId: threadId,
+        profileId: 'app-chat',
+        updatedAt: 10,
+        generationStatus: 'failed',
+        latestRunId: 'run-1',
+        boundObjectiveId: 'objective_app_chat',
+        contextJson: {},
+      },
+    ]
+
+    render(
+      <ChatProvider threadId={threadId}>
+        <Consumer />
+      </ChatProvider>,
+    )
+
+    const transport = aiMockState.transports.at(-1)
+    const request = transport?.__options.prepareSendMessagesRequest({
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          parts: [{ type: 'text', text: 'continue' }],
+        },
+      ],
+      trigger: 'submit-message',
+    })
+
+    expect(request?.body).toMatchObject({
+      threadId,
+      objectiveId: 'objective_app_chat',
+    })
+  })
+
+  it('prefers an explicit URL objective over projected Receipt bindings', () => {
+    const threadId = 'thread-url-objective'
+    queryState.threadRow = {
+      id: 'thread-row-url-objective',
+      threadId,
+      userId: 'user-1',
+      title: 'Thread',
+      createdAt: 1,
+      updatedAt: 2,
+      lastMessageAt: 2,
+      generationStatus: 'idle',
+      model: 'gpt-test',
+      pinned: false,
+      activeChildByParent: {},
+      branchVersion: 1,
+      ownerOrgId: '__missing_org__',
+      disabledToolKeys: [],
+      contextWindowMode: 'standard',
+    }
+    queryState.receiptChatContextRows = [
+      {
+        chatId: threadId,
+        profileId: 'app-chat',
+        updatedAt: 10,
+        generationStatus: 'completed',
+        boundObjectiveId: 'objective_projected',
+        contextJson: {},
+      },
+    ]
+
+    render(
+      <ChatProvider threadId={threadId} objectiveId="objective_url">
+        <Consumer />
+      </ChatProvider>,
+    )
+
+    const transport = aiMockState.transports.at(-1)
+    const request = transport?.__options.prepareSendMessagesRequest({
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          parts: [{ type: 'text', text: 'continue' }],
+        },
+      ],
+      trigger: 'submit-message',
+    })
+
+    expect(request?.body).toMatchObject({
+      threadId,
+      objectiveId: 'objective_url',
+    })
   })
 
   it('keeps chat sessions isolated per thread when route threadId changes', async () => {
