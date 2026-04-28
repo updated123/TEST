@@ -19,6 +19,9 @@ import type { CatalogProviderId } from '@/lib/shared/ai-catalog/provider-tools'
 import type {PaidWorkspacePlanId} from '@/lib/shared/access-control';
 import { getLocalizedFeatureAccessGateMessage } from '@/lib/frontend/access-control'
 import { m } from '@/paraglide/messages.js'
+import {
+  isModelSelectorProviderAllowed,
+} from './model-selector-policy'
 
 /** Display names for providers in the sidebar filter. */
 const PROVIDER_NAMES: Record<string, string> = {
@@ -91,12 +94,25 @@ export function ModelSelectorPanel({
     [value],
   )
 
+  const visibleOptions = React.useMemo(
+    () =>
+      options.filter((option) => {
+        const catalog = getCatalogModel(option.id)
+        return !!catalog && isModelSelectorProviderAllowed(catalog.providerId)
+      }),
+    [options],
+  )
+
   React.useEffect(() => {
     if (!open) {
       setQuery('')
     } else {
       const catalog = value ? getCatalogModel(value) : undefined
-      setSelectedProvider(catalog?.providerId ?? 'all')
+      setSelectedProvider(
+        catalog && isModelSelectorProviderAllowed(catalog.providerId)
+          ? catalog.providerId
+          : 'all',
+      )
     }
   }, [open, value])
 
@@ -104,8 +120,8 @@ export function ModelSelectorPanel({
     const normalized = query.trim().toLowerCase()
     const byProvider =
       selectedProvider === 'all'
-        ? options
-        : options.filter(
+        ? visibleOptions
+        : visibleOptions.filter(
             (o) => getCatalogModel(o.id)?.providerId === selectedProvider,
           )
     if (!normalized) return byProvider
@@ -116,16 +132,16 @@ export function ModelSelectorPanel({
         .toLowerCase()
       return searchText.includes(normalized)
     })
-  }, [options, query, selectedProvider])
+  }, [visibleOptions, query, selectedProvider])
 
   const providersInOptions = React.useMemo(() => {
     const set = new Set<CatalogProviderId>()
-    for (const opt of options) {
+    for (const opt of visibleOptions) {
       const catalog = getCatalogModel(opt.id)
       if (catalog) set.add(catalog.providerId)
     }
     return Array.from(set)
-  }, [options])
+  }, [visibleOptions])
 
   const handleSelect = React.useCallback(
     (modelId: string) => {

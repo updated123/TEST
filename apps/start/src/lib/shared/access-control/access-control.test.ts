@@ -8,29 +8,39 @@ import {
   resolveWorkspacePlanIdFromStripePriceId,
 } from './index'
 
+const ALL_WORKSPACE_FEATURES_ENABLED = {
+  byok: true,
+  providerPolicy: true,
+  compliancePolicy: true,
+  toolPolicy: true,
+  verifiedDomains: true,
+  singleSignOn: true,
+  directoryProvisioning: true,
+}
+
 describe('access-control', () => {
-  it('keeps workspace feature gating aligned with plan minimums', () => {
+  it('keeps workspace features open while preserving minimum-plan metadata', () => {
     const access = getFeatureAccessState({
       feature: 'byok',
       planId: 'free',
     })
 
-    expect(access.allowed).toBe(false)
+    expect(access.allowed).toBe(true)
     expect(access.minimumPlanId).toBe('plus')
   })
 
-  it('denies file uploads on the free tier', () => {
+  it('allows file uploads on the free tier', () => {
     expect(
       hasFeatureAccess('chat.fileUpload', {
         isAnonymous: false,
         planId: 'free',
       }),
-    ).toBe(false)
+    ).toBe(true)
   })
 
-  it('allows llama models on the free tier', () => {
+  it('allows the OpenAI free-tier models on the free tier', () => {
     const access = getModelAccess({
-      modelId: 'meta/llama-4-scout',
+      modelId: 'openai/gpt-5-mini',
       context: {
         isAnonymous: true,
         planId: 'free',
@@ -40,9 +50,9 @@ describe('access-control', () => {
     expect(access.allowed).toBe(true)
   })
 
-  it('keeps paid-only models visible but locked on the free tier', () => {
+  it('allows previously paid-only models on the free tier', () => {
     const access = getModelAccess({
-      modelId: 'openai/gpt-5-mini',
+      modelId: 'openai/gpt-5.4',
       context: {
         isAnonymous: false,
         planId: 'free',
@@ -50,90 +60,61 @@ describe('access-control', () => {
     })
 
     expect(access.visible).toBe(true)
-    expect(access.allowed).toBe(false)
-    expect(access.reason).toBe('free_tier_locked')
+    expect(access.allowed).toBe(true)
+    expect(access.reason).toBeUndefined()
+    expect(access.minimumPlanId).toBeUndefined()
   })
 
-  it('keeps free workspaces out of gated organization settings', () => {
-    expect(getPlanEffectiveFeatures('free')).toEqual({
-      byok: false,
-      providerPolicy: false,
-      compliancePolicy: false,
-      toolPolicy: false,
-      verifiedDomains: false,
-      singleSignOn: false,
-      directoryProvisioning: false,
-    })
+  it('enables every workspace feature on free', () => {
+    expect(getPlanEffectiveFeatures('free')).toEqual(
+      ALL_WORKSPACE_FEATURES_ENABLED,
+    )
   })
 
-  it('enables BYOK on plus without unlocking advanced policy settings', () => {
-    expect(getPlanEffectiveFeatures('plus')).toEqual({
-      byok: true,
-      providerPolicy: true,
-      compliancePolicy: true,
-      toolPolicy: true,
-      verifiedDomains: false,
-      singleSignOn: false,
-      directoryProvisioning: false,
-    })
+  it('enables every workspace feature on plus', () => {
+    expect(getPlanEffectiveFeatures('plus')).toEqual(
+      ALL_WORKSPACE_FEATURES_ENABLED,
+    )
   })
 
-  it('enables security controls on pro without enterprise provisioning', () => {
-    expect(getPlanEffectiveFeatures('pro')).toEqual({
-      byok: true,
-      providerPolicy: true,
-      compliancePolicy: true,
-      toolPolicy: true,
-      verifiedDomains: true,
-      singleSignOn: false,
-      directoryProvisioning: false,
-    })
+  it('enables every workspace feature on pro', () => {
+    expect(getPlanEffectiveFeatures('pro')).toEqual(
+      ALL_WORKSPACE_FEATURES_ENABLED,
+    )
   })
 
-  it('unlocks every gated feature on enterprise', () => {
-    expect(getPlanEffectiveFeatures('enterprise')).toEqual({
-      byok: true,
-      providerPolicy: true,
-      compliancePolicy: true,
-      toolPolicy: true,
-      verifiedDomains: true,
-      singleSignOn: true,
-      directoryProvisioning: true,
-    })
+  it('enables every workspace feature on enterprise', () => {
+    expect(getPlanEffectiveFeatures('enterprise')).toEqual(
+      ALL_WORKSPACE_FEATURES_ENABLED,
+    )
   })
 
   it('keeps self-hosted workspaces on the full capability matrix', () => {
-    expect(getPlanEffectiveFeatures('self_hosted')).toEqual({
-      byok: true,
-      providerPolicy: true,
-      compliancePolicy: true,
-      toolPolicy: true,
-      verifiedDomains: true,
-      singleSignOn: true,
-      directoryProvisioning: true,
-    })
+    expect(getPlanEffectiveFeatures('self_hosted')).toEqual(
+      ALL_WORKSPACE_FEATURES_ENABLED,
+    )
   })
 
-  it('returns the minimum plan for locked workspace features', () => {
+  it('returns historical minimum-plan metadata for workspace features', () => {
     expect(
       getWorkspaceFeatureAccessState({
         planId: 'free',
         feature: 'byok',
       }),
     ).toMatchObject({
-      allowed: false,
+      allowed: true,
       minimumPlanId: 'plus',
     })
   })
 
-  it('keeps minimum-plan metadata on enabled workspace features', () => {
+  it('keeps enterprise metadata on formerly enterprise workspace features', () => {
     expect(
       getWorkspaceFeatureAccessState({
         planId: 'scale',
         feature: 'singleSignOn',
       }),
     ).toMatchObject({
-      allowed: false,
+      allowed: true,
       minimumPlanId: 'enterprise',
     })
   })

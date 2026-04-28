@@ -19,6 +19,11 @@ import {
   toReadableErrorMessage,
 } from '../domain/error-formatting'
 import {
+  ModelGatewayService,
+  resolveRuntimeModel,
+} from './model-gateway.service'
+import type { ProviderApiKeyOverride } from './model-gateway.service'
+import {
   recordChatTurnCompleted,
   recordChatTurnFailed,
   recordChatTurnProgress,
@@ -33,8 +38,6 @@ import {
 import {
   factoryChatSessionStream,
 } from '../../../../../../../packages/receipt-app/src/services/factory-chat-profiles.ts'
-import { resolveRuntimeModel } from './model-gateway.service'
-import type { ProviderApiKeyOverride } from './model-gateway.service'
 import { sanitizeMessagesForModel } from './model-prompt'
 
 const DEFAULT_RECEIPT_SERVER_URL = 'http://localhost:8787'
@@ -54,6 +57,10 @@ const AWS_REGION_PATTERN =
 const AWS_PROFILE_PATTERN = /(?:--profile\s+|profile\s+)([A-Za-z0-9._-]+)/i
 const CODEX_CHILD_COMPLETED_PATTERN =
   /\bcodex child\s+([A-Za-z0-9_-]+)\s+completed\b/i
+const MERMAID_REQUEST_PATTERN =
+  /\b(?:mermaid|flow\s*chart|flowchart|sequence\s+diagram|state\s+diagram|class\s+diagram|er\s+diagram|entity\s+relationship\s+diagram|journey\s+map|git\s+graph|architecture\s+diagram|timeline\s+diagram|mind\s*map|quadrant\s+chart|diagram|chart|graph|visuali[sz]e|visuali[sz]ation)\b/i
+const RECEIPT_INVESTIGATION_PATTERN =
+  /\b(?:repo|repository|codebase|workspace|project|source\s+code|file|files|folder|folders|local|machine|environment|env\b|terminal|command|shell|aws\s+cli|kubectl|terraform|inventory|inspect|scan|analy[sz]e|infer|discover|current|live|actual|running|deployed|deployment|account|cloud|cloudwatch|metric|metrics|cpu|memory|latency|alarm|alarms|ecs|eks|elb|alb|nlb|load\s+balancer|autoscal(?:e|ing)|container|service|task|tasks|cluster|vpc|subnet|ec2|s3|rds|lambda)\b/i
 const RECEIPT_CONTEXT_MESSAGE_LIMIT = 8
 const RECEIPT_CONTEXT_MESSAGE_MAX_CHARS = 2_000
 const RECEIPT_CONTEXT_TOTAL_MAX_CHARS = 8_000
@@ -75,7 +82,7 @@ const resolveReceiptFactoryChatMemoryScope = (): string => {
 type ReceiptChatResponse = {
   readonly response: Response
   readonly totalUsage: Promise<LanguageModelUsage | undefined>
-  readonly providerMetadata: Promise<undefined>
+  readonly providerMetadata: Promise<unknown | undefined>
 }
 
 type ReceiptProgressData = {
@@ -265,6 +272,17 @@ const asNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value)
     ? value
     : undefined
+
+const shouldPreferMermaidResponse = (value: string | undefined): boolean =>
+  MERMAID_REQUEST_PATTERN.test(value ?? '')
+
+const shouldUseDirectModelMermaidPath = (value: string | undefined): boolean => {
+  const request = value?.trim()
+  if (!request) return false
+
+  return shouldPreferMermaidResponse(request) &&
+    !RECEIPT_INVESTIGATION_PATTERN.test(request)
+}
 
 const parseJsonRecord = (value: string | undefined): Record<string, unknown> | undefined => {
   if (!value) return undefined
@@ -873,13 +891,16 @@ const renderRecentAppChatContext = (input: {
     }))
     .filter((message) => message.text.length > 0)
 
-  const currentUserIndex =
-    latestUserText.length > 0
-      ? rows.findLastIndex(
-          (message) =>
-            message.role === 'user' && message.text.trim() === latestUserText,
-        )
-      : -1
+  let currentUserIndex = -1
+  if (latestUserText.length > 0) {
+    for (let index = rows.length - 1; index >= 0; index -= 1) {
+      const message = rows[index]
+      if (message?.role === 'user' && message.text.trim() === latestUserText) {
+        currentUserIndex = index
+        break
+      }
+    }
+  }
   const priorRows =
     currentUserIndex >= 0
       ? rows.filter((_, index) => index !== currentUserIndex)
@@ -903,6 +924,7 @@ const renderRecentAppChatContext = (input: {
 const buildReceiptProblem = (input: {
   readonly userText?: string
   readonly threadId: string
+  readonly systemPrompt?: string
   readonly objectiveId?: string
   readonly messages?: readonly UIMessage[]
 }): string => {
@@ -911,27 +933,51 @@ const buildReceiptProblem = (input: {
     messages: input.messages,
     latestUserText: userText,
   })
-  return [
+  const problemLines = [
     'You are handling a Receipt app chat turn.',
     'Use the real Receipt supervisor runtime.',
     'When the request needs local inspection, shell commands, cloud inventory, AWS CLI, environment checks, or other machine-context work, prefer Factory dispatch through the Receipt objective runtime instead of answering from prior knowledge.',
     'For simple read-only inventory or inspection requests, run the minimum command needed and return the result; do not start Factory objectives or implementation workflows unless the user asks for code changes, retries, candidates, or Factory work.',
     'Return the final answer for the end user once the investigation is complete.',
     `Thread: ${input.threadId}`,
-    input.objectiveId ? `Bound objective: ${input.objectiveId}` : undefined,
-    recentContext
-      ? [
-          '',
-          'Recent app chat context, oldest to newest:',
-          recentContext,
-        ].join('\n')
-      : undefined,
+  ]
+
+  const systemPrompt = input.systemPrompt?.trim()
+  if (systemPrompt) {
+    problemLines.push(
+      '',
+      'Additional chat instructions:',
+      systemPrompt,
+    )
+  }
+
+  if (shouldPreferMermaidResponse(userText)) {
+    problemLines.push(
+      '',
+      'When the user explicitly asks for a diagram, flowchart, or Mermaid output, include at least one fenced ```mermaid block in the final answer.',
+      'Choose the Mermaid diagram type that best matches the request, keep node labels concise, and follow the diagram with a short plain-language explanation.',
+    )
+  }
+
+  if (input.objectiveId) {
+    problemLines.push(`Bound objective: ${input.objectiveId}`)
+  }
+
+  if (recentContext) {
+    problemLines.push(
+      '',
+      'Recent app chat context, oldest to newest:',
+      recentContext,
+    )
+  }
+
+  problemLines.push(
     '',
     'User request:',
     userText,
-  ]
-    .filter((line): line is string => typeof line === 'string')
-    .join('\n')
+  )
+
+  return problemLines.join('\n')
 }
 
 const buildReceiptFactoryChatJobPayload = (input: {
@@ -941,6 +987,7 @@ const buildReceiptFactoryChatJobPayload = (input: {
   readonly threadId: string
   readonly objectiveId?: string
   readonly userText?: string
+  readonly systemPrompt?: string
   readonly messages?: readonly UIMessage[]
 }) => ({
   jobId: input.requestId,
@@ -957,6 +1004,7 @@ const buildReceiptFactoryChatJobPayload = (input: {
   problem: buildReceiptProblem({
     userText: input.userText,
     threadId: input.threadId,
+    systemPrompt: input.systemPrompt,
     objectiveId: input.objectiveId,
     messages: input.messages,
   }),
@@ -1411,32 +1459,65 @@ export class ReceiptChatService extends ServiceMap.Service<
   ReceiptChatService,
   ReceiptChatServiceShape
 >()('chat-backend/ReceiptChatService') {
-  static readonly layer = Layer.succeed(this, {
-    streamResponse: Effect.fn('ReceiptChatService.streamResponse')(
-      ({
-        messages,
-        model,
-        providerApiKeyOverride,
-        systemPrompt,
-        requestId,
-        threadId,
-        objectiveId,
-        userId,
-        organizationId,
-        route,
-        trigger,
-        userText,
-        startedAt,
-        generateMessageId,
-        onFinish,
-        onError,
-        onAsyncQueued,
-        onAsyncSettled,
-        headers,
-        abortSignal,
-      }) =>
-        Effect.tryPromise({
-          try: async () => {
+  static readonly layer = Layer.effect(
+    this,
+    Effect.gen(function* () {
+      const modelGateway = yield* ModelGatewayService
+
+      return {
+        streamResponse: Effect.fn('ReceiptChatService.streamResponse')(
+          ({
+            messages,
+            originalMessages,
+            model,
+            providerApiKeyOverride,
+            systemPrompt,
+            requestId,
+            threadId,
+            objectiveId,
+            userId,
+            organizationId,
+            route,
+            trigger,
+            userText,
+            startedAt,
+            generateMessageId,
+            onFinish,
+            onError,
+            onAsyncQueued,
+            onAsyncSettled,
+            headers,
+            abortSignal,
+          }) =>
+            Effect.tryPromise({
+              try: async () => {
+                if (shouldUseDirectModelMermaidPath(userText)) {
+                  const directResult = await Effect.runPromise(
+                    modelGateway.streamResponse({
+                      messages: [...messages],
+                      model,
+                      providerApiKeyOverride,
+                      systemPrompt,
+                      requestId,
+                      tools: {},
+                      activeTools: [],
+                      abortSignal,
+                    }),
+                  )
+
+                  return {
+                    response: directResult.toUIMessageStreamResponse({
+                      headers,
+                      originalMessages: [...originalMessages],
+                      generateMessageId,
+                      onFinish,
+                      onError,
+                    }),
+                    totalUsage: Promise.resolve(directResult.totalUsage),
+                    providerMetadata: Promise.resolve(directResult.providerMetadata),
+                  }
+                }
+
             const assistantMessageId = generateMessageId()
             const textPartId = crypto.randomUUID()
             const serverUrl = resolveReceiptServerUrl()
@@ -1634,6 +1715,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                           threadId,
                           objectiveId,
                           userText,
+                          systemPrompt,
                           messages,
                         }),
                       ),
@@ -1838,8 +1920,10 @@ export class ReceiptChatService extends ServiceMap.Service<
               cause: toReadableErrorCause(error),
             }),
         }),
-    ),
-  })
+        ),
+      }
+    }),
+  )
 }
 
 export const __receiptChatInternals = {
@@ -1856,6 +1940,7 @@ export const __receiptChatInternals = {
   resolveReceiptFactoryChatMemoryScope,
   receiptProgressTone,
   parseChatLayerModelDecision,
+  shouldUseDirectModelMermaidPath,
   shouldUseAwsEc2InventoryFastPath,
   shouldUseAwsS3InventoryFastPath,
   summarizeReceiptFactoryObjectiveProgress,

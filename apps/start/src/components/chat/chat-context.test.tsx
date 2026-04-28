@@ -313,10 +313,17 @@ function RevealBranchConsumer({ messageId }: { messageId: string }) {
 }
 
 function ContextWindowModeConsumer() {
-  const { selectedContextWindowMode, setSelectedContextWindowMode } = useChat()
+  const {
+    contextWindowSupportsMaxMode,
+    selectedContextWindowMode,
+    setSelectedContextWindowMode,
+  } = useChat()
   return (
     <>
       <output data-testid="context-mode">{selectedContextWindowMode}</output>
+      <output data-testid="context-max-support">
+        {String(contextWindowSupportsMaxMode)}
+      </output>
       <button
         type="button"
         onClick={() => {
@@ -432,7 +439,7 @@ describe('ChatProvider', () => {
       args: {
         threadId: mockedThreadId,
         createdAt: 1_700_000_000_000,
-        modelId: 'meta/llama-4-maverick',
+        modelId: 'openai/gpt-5-mini',
         modeId: undefined,
         contextWindowMode: 'standard',
         disabledToolKeys: [],
@@ -1037,7 +1044,7 @@ describe('ChatProvider', () => {
     )
   })
 
-  it('hydrates persisted context mode and persists changes through the thread mutator', async () => {
+  it('normalizes unsupported max context mode threads back to standard without mutating', async () => {
     const threadId = 'thread-context-window'
     queryState.threadRow = {
       id: 'thread-context-row',
@@ -1048,7 +1055,7 @@ describe('ChatProvider', () => {
       updatedAt: 2,
       lastMessageAt: 2,
       generationStatus: 'idle',
-      model: 'anthropic/claude-opus-4.6',
+      model: 'openai/gpt-5-mini',
       pinned: false,
       activeChildByParent: {},
       branchVersion: 1,
@@ -1064,18 +1071,14 @@ describe('ChatProvider', () => {
     )
 
     expect(view.getByTestId('context-mode').textContent).toBe('max')
+    expect(view.getByTestId('context-max-support').textContent).toBe('false')
 
     await act(async () => {
       fireEvent.click(view.getByRole('button', { name: 'standard' }))
     })
 
-    expect(zeroMutateMock).toHaveBeenCalledWith({
-      __mutator: 'setContextWindowMode',
-      args: {
-        threadId,
-        contextWindowMode: 'standard',
-      },
-    })
+    expect(view.getByTestId('context-mode').textContent).toBe('max')
+    expect(zeroMutateMock).not.toHaveBeenCalled()
   })
 
 })

@@ -44,12 +44,6 @@ export function Navbar({ dict }: NavbarProps) {
                 >
                   {dict?.about ?? 'About'}
                 </a>
-                <Link
-                  to="/pricing"
-                  className="hover:text-foreground-strong transition-colors"
-                >
-                  {dict?.pricing ?? 'Pricing'}
-                </Link>
                 <a
                   href="/#models"
                   className="hover:text-foreground-strong transition-colors"

@@ -15,6 +15,7 @@ import { ChatOrchestratorService } from '../services/chat-orchestrator.service'
 import { ChatSearchService } from '../services/chat-search.service'
 import { FreeChatAllowanceService } from '../services/free-chat-allowance.service'
 import { MessageStoreService } from '../services/message-store.service'
+import { ModelGatewayService } from '../services/model-gateway.service'
 import { ModelPolicyService } from '../services/model-policy.service'
 import { RateLimitService } from '../services/rate-limit.service'
 import { ReceiptChatService } from '../services/receipt-chat.service'
@@ -43,6 +44,9 @@ const modelPolicyLayer = ModelPolicyService.layer
 const threadLayer = ThreadService.layer.pipe(
   Layer.provideMerge(modelPolicyLayer),
 )
+const receiptChatLayer = ReceiptChatService.layer.pipe(
+  Layer.provideMerge(ModelGatewayService.layer),
+)
 
 const dependencyLayer = Layer.mergeAll(
   threadLayer,
@@ -52,7 +56,7 @@ const dependencyLayer = Layer.mergeAll(
   FreeChatAllowanceService.layer,
   modelPolicyLayer,
   ToolPolicyService.layer,
-  ReceiptChatService.layer,
+  receiptChatLayer,
   streamResumeLayer,
   WorkspaceUsageQuotaService.layer,
   WorkspaceUsageSettlementService.layer,

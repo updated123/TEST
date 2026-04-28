@@ -88,6 +88,7 @@ import {
   resolveCanonicalBranch,
 } from '@/lib/shared/chat-branching/branch-resolver'
 import { buildLatestAssistantUsage } from './token-usage'
+import { isModelSelectorProviderAllowed } from './composer-bar/model-selector-policy'
 
 type ReceiptProgressData = {
   readonly text: string
@@ -108,6 +109,7 @@ type ReceiptProgressPart = DataUIPart<ChatDataParts>
 type ChatModelOption = {
   readonly id: string
   readonly name: string
+  readonly providerId: string
   readonly reasoningEfforts: readonly AiReasoningEffort[]
   readonly defaultReasoningEffort?: AiReasoningEffort
   readonly locked: boolean
@@ -823,7 +825,7 @@ function resolveStoredAssistantErrorText(serverError: unknown): string {
       'i18nKey' in serverError &&
       typeof serverError.i18nKey === 'string'
     ) {
-      return resolveChatErrorMessage(serverError.i18nKey)
+      return resolveChatErrorMessage(serverError.i18nKey as ChatErrorI18nKey)
     }
 
     if ('code' in serverError && typeof serverError.code === 'string') {
@@ -1376,6 +1378,7 @@ export function ChatProvider({
       return {
         id: model.id,
         name: model.name,
+        providerId: model.providerId,
         reasoningEfforts: canUseReasoningControls
           ? model.reasoningEfforts
           : [],
@@ -1387,11 +1390,24 @@ export function ChatProvider({
       }
     })
   }, [accessContext, orgPolicy])
+  /**
+   * The selector UI only exposes a provider subset, so the backing state must
+   * normalize against that same subset. Otherwise a hidden model can stay
+   * selected and leak into the trigger label or new-thread defaults.
+   */
+  const modelSelectorModels = useMemo<readonly ChatModelOption[]>(() => {
+    return visibleModels.filter((model) =>
+      isModelSelectorProviderAllowed(model.providerId),
+    )
+  }, [visibleModels])
   const selectableModels = useMemo<readonly ChatModelOption[]>(() => {
-    return visibleModels.filter((model) => {
+    return modelSelectorModels.filter((model) => {
       return !model.locked
     })
-  }, [visibleModels])
+  }, [modelSelectorModels])
+  const defaultSelectedModel = useMemo<ChatModelOption | undefined>(() => {
+    return selectableModels[0] ?? modelSelectorModels[0]
+  }, [modelSelectorModels, selectableModels])
   const orgEnforcedModeId = useMemo<ChatModeId | undefined>(() => {
     return orgPolicy?.enforcedModeId
   }, [orgPolicy])
@@ -1421,7 +1437,7 @@ export function ChatProvider({
   }, [orgEnforcedModeId, threadModeId])
   const effectiveModeId = resolvedMode?.modeId
   const [selectedModelId, setSelectedModelId] = useState(
-    selectableModels[0]?.id ?? '',
+    defaultSelectedModel?.id ?? '',
   )
   const [selectedReasoningEffort, setSelectedReasoningEffort] = useState<
     AiReasoningEffort | undefined
@@ -1438,9 +1454,8 @@ export function ChatProvider({
   const [threadContextWindowModeById, setThreadContextWindowModeById] = useState<
     Record<string, AiContextWindowMode>
   >({})
-  const hydratedModelSelectionThreadIdRef = useRef<string | undefined>(
-    undefined,
-  )
+  const [hydratedModelSelectionThreadId, setHydratedModelSelectionThreadId] =
+    useState<string | undefined>(undefined)
   const selectedModelIdRef = useRef(selectedModelId)
   const selectedReasoningEffortRef = useRef(selectedReasoningEffort)
   const selectedContextWindowModeRef = useRef(selectedContextWindowMode)
@@ -1516,8 +1531,18 @@ export function ChatProvider({
   const resolvedContextWindowMode = useMemo(() => {
     return resolvedMode
   }, [resolvedMode])
+  const persistedThreadModelId =
+    activeThreadId &&
+    threadRow &&
+    threadRow.threadId === activeThreadId &&
+    typeof threadRow.model === 'string'
+      ? threadRow.model
+      : undefined
   const effectiveContextModelId =
-    resolvedContextWindowMode?.definition.fixedModelId ?? selectedModelId
+    resolvedContextWindowMode?.definition.fixedModelId ??
+    (activeThreadId && hydratedModelSelectionThreadId !== activeThreadId
+      ? persistedThreadModelId ?? selectedModelId
+      : selectedModelId)
   const effectiveContextCatalogModel = effectiveContextModelId
     ? AI_CATALOG.find((model) => model.id === effectiveContextModelId)
     : undefined
@@ -1867,15 +1892,15 @@ export function ChatProvider({
   }, [activeThreadId, localError, status])
 
   useEffect(() => {
-    if (selectableModels.length === 0) return
+    if (!defaultSelectedModel) return
     if (
       !activeThreadId &&
-      !selectableModels.some((model) => model.id === selectedModelId)
+      !modelSelectorModels.some((model) => model.id === selectedModelId)
     ) {
-      setSelectedModelId(selectableModels[0].id)
-      setSelectedReasoningEffort(selectableModels[0].defaultReasoningEffort)
+      setSelectedModelId(defaultSelectedModel.id)
+      setSelectedReasoningEffort(defaultSelectedModel.defaultReasoningEffort)
     }
-  }, [activeThreadId, selectableModels, selectedModelId])
+  }, [activeThreadId, defaultSelectedModel, modelSelectorModels, selectedModelId])
 
   useEffect(() => {
     if (!activeThreadId) {
@@ -1885,10 +1910,10 @@ export function ChatProvider({
 
   useEffect(() => {
     if (!activeThreadId) {
-      hydratedModelSelectionThreadIdRef.current = undefined
+      setHydratedModelSelectionThreadId(undefined)
       return
     }
-    if (hydratedModelSelectionThreadIdRef.current === activeThreadId) return
+    if (hydratedModelSelectionThreadId === activeThreadId) return
     if (
       !threadRow ||
       typeof threadRow !== 'object' ||
@@ -1897,11 +1922,13 @@ export function ChatProvider({
     ) {
       return
     }
-    const model = visibleModels.find((m) => m.id === threadRow.model)
+    const model =
+      modelSelectorModels.find((entry) => entry.id === threadRow.model) ??
+      defaultSelectedModel
     if (!model) return
 
-    hydratedModelSelectionThreadIdRef.current = activeThreadId
-    setSelectedModelId(threadRow.model)
+    setHydratedModelSelectionThreadId(activeThreadId)
+    setSelectedModelId(model.id)
     const threadEffort =
       'reasoningEffort' in threadRow &&
       typeof threadRow.reasoningEffort === 'string'
@@ -1912,7 +1939,13 @@ export function ChatProvider({
         ? threadEffort
         : model.defaultReasoningEffort,
     )
-  }, [activeThreadId, threadRow, visibleModels])
+  }, [
+    activeThreadId,
+    defaultSelectedModel,
+    hydratedModelSelectionThreadId,
+    modelSelectorModels,
+    threadRow,
+  ])
 
   useEffect(() => {
     if (!activeThreadId) return
@@ -2804,16 +2837,16 @@ export function ChatProvider({
   }, [setMessages])
   const setModelSelection = useCallback(
     (modelId: string) => {
-      const nextModel = selectableModels.find((model) => model.id === modelId)
+      const nextModel = modelSelectorModels.find((model) => model.id === modelId)
       if (!nextModel) return
       setSelectedModelId(nextModel.id)
       setSelectedReasoningEffort(nextModel.defaultReasoningEffort)
     },
-    [selectableModels],
+    [modelSelectorModels],
   )
   const setReasoningSelection = useCallback(
     (reasoningEffort?: AiReasoningEffort) => {
-      const model = selectableModels.find(
+      const model = modelSelectorModels.find(
         (entry) => entry.id === selectedModelId,
       )
       if (!model) return
@@ -2824,7 +2857,7 @@ export function ChatProvider({
       if (!model.reasoningEfforts.includes(reasoningEffort)) return
       setSelectedReasoningEffort(reasoningEffort)
     },
-    [selectableModels, selectedModelId],
+    [modelSelectorModels, selectedModelId],
   )
   const setContextWindowModeSelection = useCallback(
     async (contextWindowMode: AiContextWindowMode) => {

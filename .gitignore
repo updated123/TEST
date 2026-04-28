@@ -22,5 +22,14 @@ next/
 zbugs/
 receipt-main/
 .deploy-artifacts/
+
+# Local Codex runtime artifacts
+.codex/
+.codex-debug/
+
+# Local-only Docker overrides used for workstation setup
+docker-compose.postgres.local.yml
+docker-compose.postgres.override.yml
+
 # Sentry Config File
 .env.sentry-build-plugin

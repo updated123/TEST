@@ -24,19 +24,12 @@ export function resolveChatSidebarBottomPanelVisibility(
   input: ChatSidebarBottomPanelVisibilityInput,
 ): ChatSidebarBottomPanelVisibility {
   const hasResolvedUser = input.user != null
-  const isFreePlan = input.planId === 'free'
   const shouldShowLoginButton =
     !input.loading && (!hasResolvedUser || input.isAnonymous)
-  const shouldShowUpgradeCta =
-    !input.loading
-    && hasResolvedUser
-    && !input.isAnonymous
-    && !input.billingLoading
-    && isFreePlan
 
   return {
     shouldShowLoginButton,
-    shouldShowUpgradeCta,
-    shouldShowBottomPanel: shouldShowLoginButton || shouldShowUpgradeCta,
+    shouldShowUpgradeCta: false,
+    shouldShowBottomPanel: shouldShowLoginButton,
   }
 }
