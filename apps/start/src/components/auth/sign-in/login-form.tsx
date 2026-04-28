@@ -171,6 +171,7 @@ export function LoginForm({
         <div className="p-4 transition-colors duration-200 sm:p-5">
           <form
             onSubmit={handleSubmit}
+            method="post"
             className="space-y-3"
             autoComplete="on"
           >
