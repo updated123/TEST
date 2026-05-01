@@ -367,6 +367,11 @@ export class HubGit {
     return this.execGit(["diff", a, b], { gitDir: this.bareDir });
   }
 
+  async changedFilesBetween(hashA: string, hashB: string): Promise<ReadonlyArray<string>> {
+    const [a, b] = await Promise.all([this.resolveCommit(hashA), this.resolveCommit(hashB)]);
+    return this.diffTouchedFiles(a, b);
+  }
+
   async createWorkspace(spec: HubGitWorkspaceSpec): Promise<HubGitWorkspace> {
     await this.syncFromSource();
     const workspacePath = path.join(this.worktreesDir, spec.workspaceId);

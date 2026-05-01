@@ -941,7 +941,6 @@ const createFactoryInterveneTool = (input: FactoryChatToolsInput): AgentToolExec
         output: JSON.stringify({
           worker: "factory",
           action,
-          objectiveId: detail.objectiveId,
           ...summary,
           intervention: "objective_react",
         }, null, 2),
@@ -969,7 +968,6 @@ const createFactoryInterveneTool = (input: FactoryChatToolsInput): AgentToolExec
         output: JSON.stringify({
           worker: "factory",
           action,
-          objectiveId: detail.objectiveId,
           ...summary,
           intervention: "objective_react_no_active_job",
         }, null, 2),

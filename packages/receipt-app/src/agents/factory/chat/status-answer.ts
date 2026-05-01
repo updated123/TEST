@@ -104,3 +104,69 @@ export const formatFactoryObjectiveStatusAnswer = (
     note: `${objective.objectiveId} still ${objective.status}`,
   };
 };
+
+export const formatFactoryObjectiveBudgetAnswer = (
+  objective: FactoryObjectiveDetail,
+  problem?: string,
+): FactoryObjectiveStatusAnswer => {
+  const request = normalizeText(problem);
+  if (request && isFactoryObjectiveStatusQuestion(request)) {
+    return formatFactoryObjectiveStatusAnswer(objective);
+  }
+
+  const title = titleForObjective(objective);
+  const objectiveLine = `Objective: \`${objective.objectiveId}\``;
+
+  if (objective.status === "blocked") {
+    const detail = normalizeText(objective.blockedReason)
+      ?? normalizeText(objective.blockedExplanation?.summary)
+      ?? activeProgressText(objective)
+      ?? "Receipt is waiting for operator guidance before continuing.";
+    return {
+      text: [
+        `The tracked objective \`${title}\` is blocked.`,
+        detail,
+        objectiveLine,
+        "React to the objective with follow-up guidance to continue the work.",
+      ].join("\n\n"),
+      note: `${objective.objectiveId} blocked`,
+    };
+  }
+
+  if (objective.status === "completed") {
+    const report = terminalReportText(objective);
+    return {
+      text: [
+        `The tracked objective \`${title}\` completed.`,
+        report,
+        objectiveLine,
+      ].filter(Boolean).join("\n\n"),
+      note: `${objective.objectiveId} completed`,
+    };
+  }
+
+  if (objective.status === "failed" || objective.status === "canceled") {
+    const detail = normalizeText(objective.blockedReason)
+      ?? normalizeText(objective.latestSummary)
+      ?? normalizeText(objective.latestHandoff?.summary)
+      ?? "Receipt marked the objective as terminal.";
+    return {
+      text: [
+        `The tracked objective \`${title}\` is ${statusPhrase(objective)}.`,
+        detail,
+        objectiveLine,
+      ].join("\n\n"),
+      note: `${objective.objectiveId} ${objective.status}`,
+    };
+  }
+
+  const progress = activeProgressText(objective) ?? "Receipt has not projected a newer progress message yet.";
+  return {
+    text: [
+      `The tracked objective \`${title}\` is still ${statusPhrase(objective)}.`,
+      progress,
+      objectiveLine,
+    ].join("\n\n"),
+    note: `${objective.objectiveId} still ${objective.status}`,
+  };
+};

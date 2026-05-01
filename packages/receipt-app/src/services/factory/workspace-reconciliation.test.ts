@@ -11,6 +11,7 @@ import {
   buildRemotePatchEnvelope,
   buildRemoteWorkspaceMarker,
   parseRemoteWorkspaceMarker,
+  remoteWorkspacePathForIdentity,
   remoteWorkspaceMarkerMatches,
   validateRemotePatchEnvelope,
 } from "./workspace-reconciliation";
@@ -37,6 +38,15 @@ const initRepo = async (root: string): Promise<void> => {
 };
 
 describe("remote workspace reconciliation", () => {
+  it("derives a separate safe remote checkout path for each workspace identity", () => {
+    const root = "/home/lima/receipt-workspaces/objective_123";
+
+    expect(remoteWorkspacePathForIdentity(root, { workspaceId: "task_01_candidate_02" }))
+      .toBe("/home/lima/receipt-workspaces/objective_123/task_01_candidate_02");
+    expect(remoteWorkspacePathForIdentity(root, { workspaceId: "../factory/integration" }))
+      .toBe("/home/lima/receipt-workspaces/objective_123/factory-integration");
+  });
+
   it("matches workspace markers only for the expected durable workspace identity", () => {
     const marker = buildRemoteWorkspaceMarker({
       workspaceId: "objective_task_candidate",

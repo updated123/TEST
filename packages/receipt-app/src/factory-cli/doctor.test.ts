@@ -119,6 +119,7 @@ describe("Factory doctor rendering", () => {
           stream: "factory/objectives/objective_test",
           matchedBy: "objective-id",
           ambiguousMatches: [],
+          latest: false,
         },
         links: {
           objectiveId: "objective_test",

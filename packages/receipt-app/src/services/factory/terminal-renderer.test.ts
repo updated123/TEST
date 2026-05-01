@@ -8,7 +8,7 @@ describe("createFactoryTerminalRenderer", () => {
 
     const renderer = createFactoryTerminalRenderer({
       llmText: async ({ system }) => {
-        capturedSystem = system;
+        capturedSystem = system ?? "";
         return "Rendered answer.";
       },
     });

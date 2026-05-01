@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import type { FactoryObjectiveDetail } from "../../../services/factory-types";
 import {
+  formatFactoryObjectiveBudgetAnswer,
   formatFactoryObjectiveStatusAnswer,
   isFactoryObjectiveStatusQuestion,
 } from "./status-answer";
@@ -113,5 +114,18 @@ describe("factory objective status answers", () => {
     expect(answer.text).toContain("completed");
     expect(answer.text).toContain("Final objective report.");
     expect(answer.note).toBe("objective_test completed");
+  });
+
+  it("formats blocked objectives as terminal budget handoffs instead of live polling", () => {
+    const answer = formatFactoryObjectiveBudgetAnswer(objective({
+      status: "blocked",
+      phase: "blocked",
+      blockedReason: "Integration branch had no repository file changes.",
+    }), "investigate this one");
+
+    expect(answer.text).toContain("is blocked");
+    expect(answer.text).toContain("Integration branch had no repository file changes.");
+    expect(answer.text).toContain("React to the objective");
+    expect(answer.note).toBe("objective_test blocked");
   });
 });

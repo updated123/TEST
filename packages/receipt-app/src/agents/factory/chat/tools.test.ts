@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import { AgentCapabilityRegistry } from "../../capabilities";
 import { __factoryChatToolsInternals, createFactoryChatCapabilities } from "./tools";
 
 describe("Factory chat tool availability", () => {
@@ -27,6 +28,22 @@ describe("Factory chat tool availability", () => {
     } as never);
 
     expect(capabilities.some((capability) => capability.id === "factory.intervene")).toBe(true);
+  });
+
+  it("accepts factory.inspect as a status-tool alias", () => {
+    const registry = new AgentCapabilityRegistry({
+      capabilities: createFactoryChatCapabilities({
+        repoRoot: process.cwd(),
+        dataDir: process.cwd(),
+        profile: {
+          handoffTargets: [],
+          orchestration: { executionMode: "supervisor" },
+        },
+        supervisorConfig: {},
+      } as never),
+    });
+
+    expect(registry.get("factory.inspect")?.id).toBe("factory.status");
   });
 });
 

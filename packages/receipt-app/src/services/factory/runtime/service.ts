@@ -96,6 +96,9 @@ import {
   buildInheritedFactoryFailureNote,
 } from "../failure-policy";
 import {
+  shouldRequestReworkForMissingDeliveryDiff,
+} from "../delivery-diff-gate";
+import {
   buildBudgetState as buildObjectiveLifecycleBudgetState,
   deriveLatestDecision as deriveObjectiveLifecycleLatestDecision,
   deriveNextAction as deriveObjectiveLifecycleNextAction,
@@ -5476,6 +5479,27 @@ export class FactoryService {
         ? `${candidateHandoff}\n\n${buildInheritedFactoryFailureNote(failedCheck, classification)}`
         : candidateHandoff;
     }
+    if (shouldRequestReworkForMissingDeliveryDiff({
+      objectiveMode: state.objectiveMode,
+      executionMode: payload.executionMode,
+      outcome: plannerOutcome,
+      reviewStatus,
+      workspaceDirty: effectiveWorkspaceDirty,
+      completion: effectiveDeliveryCompletion,
+    })) {
+      const missingDiffSummary = "No tracked repository diff was captured for the claimed delivery changes.";
+      const missingDiffDetail = [
+        missingDiffSummary,
+        "The worker reported changed files or diff proof, but the controller workspace was clean after excluding Receipt operational files.",
+        "Requesting rework prevents an approved candidate from being integrated as an empty commit.",
+      ].join(" ");
+      candidateSummary = `${candidateSummary} ${missingDiffSummary}`.trim();
+      candidateHandoff = `${candidateHandoff}\n\n${missingDiffDetail}`.trim();
+      reviewSummary = missingDiffDetail;
+      reviewHandoff = candidateHandoff;
+      reviewStatus = "changes_requested";
+      plannerOutcome = "changes_requested";
+    }
     const reworkBlockedReason = reviewStatus === "changes_requested"
       ? (
           deliveryAlignment.verdict !== "aligned" && alignmentCorrectionAttempted
@@ -6332,6 +6356,57 @@ export class FactoryService {
     const status = await this.git.worktreeStatus(workspace.path);
     const commit = status.head ?? state.integration.headCommit;
     if (!commit) throw new FactoryServiceError(409, "integration branch has no HEAD to promote");
+    const promotedFiles = await this.git.changedFilesBetween(state.baseHash, commit);
+    if (promotedFiles.length === 0) {
+      const blockedAt = Date.now();
+      const reason = [
+        "Promotion blocked: integration branch has no repository file changes relative to the objective base.",
+        `base=${state.baseHash.slice(0, 8)}`,
+        `head=${commit.slice(0, 8)}`,
+      ].join(" ");
+      const blockedEvent = {
+        type: "objective.blocked" as const,
+        objectiveId: state.objectiveId,
+        reason,
+        summary: reason,
+        blockedAt,
+      };
+      await commitFactoryIntegrationMemory(this.memoryTools, state, candidateId, {
+        summary: reason,
+        handoff: "Factory refused to publish an empty integration branch. React with a candidate that produces a tracked repo diff.",
+        tags: ["integration", "empty_diff", "blocked"],
+      });
+      await this.emitObjectiveBatch(state.objectiveId, [
+        ...(opts?.prefixEvents ?? []),
+        this.buildWorkerHandoffEvent({
+          objectiveId: state.objectiveId,
+          scope: "integration_publish",
+          workerType: "integration.publish",
+          candidateId,
+          outcome: "failed",
+          summary: reason,
+          handoff: reason,
+          handedOffAt: blockedAt,
+        }),
+        {
+          type: "integration.conflicted",
+          objectiveId: state.objectiveId,
+          candidateId,
+          reason,
+          headCommit: commit,
+          conflictedAt: blockedAt,
+        },
+        blockedEvent,
+        await this.buildRenderedObjectiveHandoffEvent({
+          state,
+          status: "blocked",
+          summary: reason,
+          blocker: blockedEvent.reason,
+          sourceUpdatedAt: blockedAt,
+        }),
+      ], opts?.expectedPrev);
+      return;
+    }
     const publishSkillPaths = [...new Set([
       ...(candidate?.taskId ? state.workflow.tasksById[candidate.taskId]?.skillBundlePaths ?? [] : []),
       path.join(this.git.repoRoot, "skills", "factory-pr-publisher", "SKILL.md"),

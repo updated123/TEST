@@ -233,6 +233,7 @@ export const capabilityInput = {
 } as const;
 
 const capabilityAliases = new Map<string, string>([
+  ["factory.inspect", "factory.status"],
   ["factory.objective", "factory.status"],
   ["factory.thread.inspect", "session.read"],
   ["receipt.thread.inspect", "session.read"],

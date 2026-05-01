@@ -109,6 +109,24 @@ export const remoteWorkspaceMarkerMatches = (
 
 const normalizeTouchedFile = (file: string): string => file.replace(/\\/g, "/").replace(/^\.\/+/, "");
 
+const safeRemoteWorkspaceSegment = (value: string): string =>
+  value
+    .trim()
+    .replace(/\\/g, "/")
+    .split("/")
+    .filter((segment) => Boolean(segment) && segment !== "." && segment !== "..")
+    .join("-")
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "workspace";
+
+export const remoteWorkspacePathForIdentity = (
+  remoteWorkspaceRoot: string,
+  identity: Pick<RemoteWorkspaceIdentity, "workspaceId">,
+): string => path.posix.join(
+  remoteWorkspaceRoot,
+  safeRemoteWorkspaceSegment(identity.workspaceId),
+);
+
 export const assertSafeTouchedFiles = (files: ReadonlyArray<string>): ReadonlyArray<string> => {
   const normalized = [...new Set(files.map((file) => normalizeTouchedFile(file).trim()).filter(Boolean))].sort();
   for (const file of normalized) {

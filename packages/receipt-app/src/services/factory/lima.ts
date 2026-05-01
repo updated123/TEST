@@ -38,6 +38,7 @@ import {
   buildRemotePatchEnvelope,
   buildRemoteWorkspaceMarker,
   parseRemoteWorkspaceMarker,
+  remoteWorkspacePathForIdentity,
   remoteWorkspaceMarkerMatches,
 } from "./workspace-reconciliation";
 import {
@@ -1754,15 +1755,17 @@ export const createLimaExecutionBackend = (
       candidateId: input.candidateId,
     });
     const lease = await ensureLease();
-    const remoteWorkspacePath =
+    const remoteWorkspaceRoot =
       lease.handle.remoteWorkspaceRoot ??
       path.posix.join(
         config.remoteWorkspaceRootOverride
           ?? path.posix.join(config.remoteHomeOverride ?? DEFAULT_REMOTE_HOME, "receipt-workspaces"),
         opts.objectiveId,
       );
+    const workspaceIdentity = await workspaceIdentityForCodexInput(input, opts.objectiveId);
+    const remoteWorkspacePath = remoteWorkspacePathForIdentity(remoteWorkspaceRoot, workspaceIdentity);
     const remoteHome = config.remoteHomeOverride
-      ?? remoteHomeForWorkspace(remoteWorkspacePath);
+      ?? remoteHomeForWorkspace(remoteWorkspaceRoot);
     const remotePromptPath = localToRemotePath(
       input.workspacePath,
       remoteWorkspacePath,
@@ -1788,7 +1791,6 @@ export const createLimaExecutionBackend = (
     await resetLogFile(input.stdoutPath);
     await resetLogFile(input.stderrPath);
 
-    const workspaceIdentity = await workspaceIdentityForCodexInput(input, opts.objectiveId);
     await emitFactoryJobProgress(control, {
       phase: "computer_workspace",
       eventType: "computer.workspace.ensure",
@@ -1964,20 +1966,22 @@ export const createLimaExecutionBackend = (
     readonly workspacePath: string;
   }): Promise<ReadonlyArray<FactoryCheckResult>> => {
     const lease = await ensureLease();
-    const remoteWorkspacePath =
+    const remoteWorkspaceRoot =
       lease.handle.remoteWorkspaceRoot ??
       path.posix.join(
         config.remoteWorkspaceRootOverride
           ?? path.posix.join(config.remoteHomeOverride ?? DEFAULT_REMOTE_HOME, "receipt-workspaces"),
         opts.objectiveId,
       );
+    const workspaceIdentity = await workspaceIdentityForPath(input.workspacePath, opts.objectiveId);
+    const remoteWorkspacePath = remoteWorkspacePathForIdentity(remoteWorkspaceRoot, workspaceIdentity);
     const remoteHome = config.remoteHomeOverride
-      ?? remoteHomeForWorkspace(remoteWorkspacePath);
+      ?? remoteHomeForWorkspace(remoteWorkspaceRoot);
     await workspaceTransport.ensureWorkspace({
       lease,
       localWorkspacePath: input.workspacePath,
       remoteWorkspacePath,
-      identity: await workspaceIdentityForPath(input.workspacePath, opts.objectiveId),
+      identity: workspaceIdentity,
     });
     const projection = await authProjector.project();
     await applyAuthProjection(lease, projection, remoteHome);

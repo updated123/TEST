@@ -159,8 +159,12 @@ describe("FactoryService investigation synthesis", () => {
 
 describe("FactoryService monitor recovery", () => {
   it("recovers a child-exit task from persisted last-message output", async () => {
-    const service = Object.create(FactoryService.prototype) as FactoryService & {
+    const service = Object.create(FactoryService.prototype) as unknown as {
       recoverPersistedStaleTaskResult(job: unknown): Promise<boolean>;
+      runMonitorJob(
+        job: Parameters<FactoryService["runMonitorJob"]>[0],
+        control: Parameters<FactoryService["runMonitorJob"]>[1],
+      ): ReturnType<FactoryService["runMonitorJob"]>;
       queue: {
         getJob(jobId: string): Promise<unknown>;
       };

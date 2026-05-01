@@ -54,6 +54,7 @@ import {
   renderSessionRecallSummary,
 } from "../../../services/conversation-memory";
 import {
+  formatFactoryObjectiveBudgetAnswer,
   formatFactoryObjectiveStatusAnswer,
   isFactoryObjectiveStatusQuestion,
 } from "./status-answer";
@@ -604,6 +605,13 @@ export const runFactoryChat = async (input: FactoryChatRunInput): Promise<AgentR
             "Keep this chat open for live updates.",
           ].filter(Boolean).join("\n\n"),
           note: `${objective.objectiveId} still ${objective.status}`,
+        };
+      }
+      if (objective) {
+        const answer = formatFactoryObjectiveBudgetAnswer(objective, extractFactoryChatUserRequest(problem));
+        return {
+          finalText: answer.text,
+          note: answer.note,
         };
       }
     }
