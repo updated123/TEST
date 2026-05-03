@@ -24,6 +24,16 @@ export function getRedirectTarget(redirect: string | undefined): string {
   return redirect.startsWith('/') ? redirect : '/chat'
 }
 
+/**
+ * API callbacks need a document navigation after auth so the request reaches
+ * the server handler with fresh Better Auth cookies. Client-router navigation
+ * would render the SPA route tree and can show the app 404 instead.
+ */
+export function requiresDocumentRedirect(target: string): boolean {
+  return target === '/api/receipt-connect/cli-login' ||
+    target.startsWith('/api/receipt-connect/cli-login?')
+}
+
 export type SignInPageView =
   | 'auth-form'
   | 'forgot-password'
@@ -230,6 +240,10 @@ export function useSignInPageLogic(
    */
   const finalizeAuthenticatedNavigation = useCallback(async () => {
     if (!invitationId) {
+      if (requiresDocumentRedirect(redirectTarget)) {
+        window.location.assign(redirectTarget)
+        return true
+      }
       void navigate({ to: redirectTarget })
       return true
     }
