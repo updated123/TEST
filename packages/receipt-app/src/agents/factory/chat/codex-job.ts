@@ -5,6 +5,7 @@ import { CodexControlSignalError, type CodexExecutor, type CodexRunControl, type
 import type { FactoryService } from "../../../services/factory-service";
 import { factoryChatCodexArtifactPaths, readTextTail } from "../../../services/factory-codex-artifacts";
 import { buildEvidenceBundle, writeAlignmentMarkdown } from "../../../services/factory-evidence-bundle";
+import { getReceiptEphemeralSecret } from "../../../services/ephemeral-secrets";
 import { issueReceiptConnectJwt, readReceiptConnectJwtSecret } from "../../../services/receipt-connect-auth-token";
 import { diffGitChangedSnapshots, gitChangedFileSnapshots, gitChangedFiles, asString, summarizeChildProgress } from "./input";
 
@@ -43,6 +44,15 @@ const receiptConnectEnv = (input: {
     });
   }
   return env;
+};
+
+const openAiAuthEnv = (
+  payload: Record<string, unknown> | undefined,
+): NodeJS.ProcessEnv => {
+  const apiKey = getReceiptEphemeralSecret(
+    asString(payload?.openAiApiKeySecretRef),
+  );
+  return apiKey ? { OPENAI_API_KEY: apiKey } : {};
 };
 
 const tail = (value: string | undefined, max = 400): string | undefined => {
@@ -136,6 +146,7 @@ export const runFactoryCodexJob = async (input: {
   }
   env = {
     ...(env ?? {}),
+    ...openAiAuthEnv(input.payload),
     ...receiptConnectEnv({
       payload: input.payload,
       jobId: input.jobId,

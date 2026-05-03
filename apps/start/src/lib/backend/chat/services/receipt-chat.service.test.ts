@@ -246,6 +246,7 @@ describe('ReceiptChatService internals', () => {
         userId: 'user-follow-up',
         organizationId: 'org-follow-up',
         objectiveId: 'objective-cost-audit',
+        openAiApiKeySecretRef: 'openai:run-follow-up:test',
         userText: 'do all 3 from next step',
         messages: [
           {
@@ -280,6 +281,7 @@ describe('ReceiptChatService internals', () => {
           memoryScope: 'factory-chat:auto',
         },
         receiptConnectGatewayUrl: 'http://receipt-runtime.test',
+        openAiApiKeySecretRef: 'openai:run-follow-up:test',
       })
       expect(payload.problem).toContain('Bound objective: objective-cost-audit')
       expect(payload.problem).toContain('Next step: Cost leak check')
