@@ -97,6 +97,41 @@ Use the simplest credential model for the first version:
 
 No destructive-command policy engine is required for MVP.
 
+## Tenant Storage Model
+
+Hosted Receipt state should be scoped by the existing Better Auth organization model:
+
+```txt
+tenantId = active Better Auth organizationId
+```
+
+Personal users already receive a default organization, so personal and team work can use the same tenant model.
+
+Each tenant gets isolated Receipt runtime directories:
+
+```txt
+<tenantRoot>/<tenantStorageKey>/receipt/       receipt.db and projections
+<tenantRoot>/<tenantStorageKey>/repos/         bare repo mirrors
+<tenantRoot>/<tenantStorageKey>/worktrees/     per-job worktrees
+<tenantRoot>/<tenantStorageKey>/artifacts/     job artifacts
+```
+
+The server derives these paths from the authenticated session. Clients never send `dataDir`, SQLite paths, or tenant filesystem paths. When no organization is active, local/self-hosted compatibility falls back to the legacy Receipt data dir.
+
+On signup or organization creation, the Better Auth organization hook should provision this directory tree immediately. Receipt request paths should still tolerate missing directories and create them idempotently, but eager provisioning makes a new workspace ready for jobs as soon as the user lands in the app.
+
+Receipt Connect remains actor-scoped:
+
+```txt
+organizationId:
+  selects tenant Receipt storage, repo cache, worktrees, and artifacts
+
+job.createdByUserId:
+  selects the user's active receipt connect session for local CLI proxying
+```
+
+This keeps shared org Receipt state separate from the user-local credential bridge.
+
 ## Command Proxy Contract
 
 Requests should be argv-based, not shell-string-based.

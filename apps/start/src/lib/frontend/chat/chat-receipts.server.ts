@@ -11,7 +11,7 @@ import {
   listReceiptStreams,
   readReceiptsByStream,
   readSessionHistory,
-  resolveReceiptDataDir,
+  resolveReceiptTenantDataDir,
   syncChangedChatContextProjections,
 } from '@/lib/backend/receipt'
 import type {
@@ -195,8 +195,11 @@ function deriveGenerationStatus(input: {
   return latestRun?.displayStatus ?? latestRun?.status ?? 'completed'
 }
 
-function readChatProjection(threadId: string): ChatContextProjectionRow | null {
-  const db = getReceiptDb(resolveReceiptDataDir())
+function readChatProjection(input: {
+  readonly dataDir: string
+  readonly threadId: string
+}): ChatContextProjectionRow | null {
+  const db = getReceiptDb(input.dataDir)
 
   return db.read(
     () =>
@@ -212,7 +215,7 @@ function readChatProjection(threadId: string): ChatContextProjectionRow | null {
           and profile_id = 'app-chat'
         order by updated_at desc
         limit 1
-      `).get(threadId) as ChatContextProjectionRow | null,
+      `).get(input.threadId) as ChatContextProjectionRow | null,
   )
 }
 
@@ -289,10 +292,16 @@ export async function getChatReceiptViewerDataAction(
     return null
   }
 
-  const dataDir = resolveReceiptDataDir()
+  const dataDir = await resolveReceiptTenantDataDir({
+    userId,
+    organizationId: session.session.activeOrganizationId,
+  })
   await syncChangedChatContextProjections(dataDir)
 
-  const projection = readChatProjection(input.threadId)
+  const projection = readChatProjection({
+    dataDir,
+    threadId: input.threadId,
+  })
   const parsedContext = parseContextJson(projection?.contextJson)
   const sessionStream =
     projection?.stream ||

@@ -38,6 +38,7 @@ vi.mock('@/lib/backend/receipt', () => ({
   readSessionHistory: (...args: readonly unknown[]) =>
     readSessionHistoryMock(...args),
   resolveReceiptDataDir: () => '.receipt',
+  resolveReceiptTenantDataDir: () => Promise.resolve('.receipt/tenants/org-1/receipt'),
   syncChangedChatContextProjections: (...args: readonly unknown[]) =>
     syncChangedChatContextProjectionsMock(...args),
 }))

@@ -9,6 +9,7 @@
   "exports": {
     "./cli": "./src/cli.ts",
     "./server": "./src/server.ts",
+    "./server/tenant-context": "./src/server/tenant-context.ts",
     "./db/schema": "./src/db/schema.ts",
     "./db/projectors": "./src/db/projectors.ts"
   },

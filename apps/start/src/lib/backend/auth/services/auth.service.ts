@@ -25,6 +25,7 @@ import { toInvitationSeatLimitApiError } from '@/lib/backend/billing/domain/api-
 import { isAdminRole } from '@/lib/shared/auth/roles'
 import { runUpstreamPostgresEffect } from '@/lib/backend/server-effect/runtime/upstream-postgres-runtime'
 import { authPool } from '@/lib/backend/auth/infra/auth-pool'
+import { ensureReceiptTenantDirectories } from '@/lib/backend/receipt/tenant-runtime'
 import {
   buildDefaultOrganizationName,
   findFirstOrganizationForUserEffect,
@@ -548,6 +549,10 @@ export const auth = betterAuth({
         !isSelfHosted && !isEmailVerificationOtpDisabled,
       organizationHooks: {
         afterCreateOrganization: async ({ organization, user }) => {
+          await ensureReceiptTenantDirectories({
+            organizationId: organization.id,
+            userId: user.id,
+          })
           await ensureOrganizationBillingBaseline(organization.id)
           await ensureMemberAccessRecord({
             organizationId: organization.id,

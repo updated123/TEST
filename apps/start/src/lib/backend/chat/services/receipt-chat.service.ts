@@ -28,8 +28,8 @@ import {
   recordChatTurnFailed,
   recordChatTurnProgress,
   recordChatTurnStarted,
-  resolveReceiptDataDir,
   resolveReceiptRepoRoot,
+  resolveReceiptTenantDataDir,
 } from '@/lib/backend/receipt/chat-bridge'
 import {
   normalizeFinalAnswerForChat,
@@ -1302,9 +1302,9 @@ const subscribeToReceiptJobProgress = async (input: {
   }
 
   const emitReceiptProgress = async (): Promise<void> => {
-    if (!input.sessionStream) return
+    if (!input.sessionStream || !input.dataDir) return
     const rows = await readReceiptProgressRows({
-      dataDir: input.dataDir ?? resolveReceiptDataDir(),
+      dataDir: input.dataDir,
       sessionStream: input.sessionStream,
       afterGlobalSeq: lastReceiptGlobalSeq,
     })
@@ -1522,6 +1522,10 @@ export class ReceiptChatService extends ServiceMap.Service<
             const textPartId = crypto.randomUUID()
             const serverUrl = resolveReceiptServerUrl()
             const factoryProfileId = resolveReceiptFactoryProfileId()
+            const receiptDataDir = await resolveReceiptTenantDataDir({
+              userId,
+              organizationId,
+            })
             const sessionStream = factoryChatSessionStream(
               resolveReceiptRepoRoot(),
               factoryProfileId,
@@ -1602,6 +1606,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                 const recordChatTurnStartedOnce = async (): Promise<void> => {
                   if (chatTurnStarted) return
                   await recordChatTurnStarted({
+                    dataDir: receiptDataDir,
                     threadId,
                     objectiveId,
                     runId: requestId,
@@ -1624,6 +1629,8 @@ export class ReceiptChatService extends ServiceMap.Service<
                     const normalizedFinalResponse =
                       normalizeFinalAnswerForChat(finalResponse)
                     await recordChatTurnCompleted({
+                      dataDir: receiptDataDir,
+                      organizationId,
                       threadId,
                       runId: requestId,
                       assistantText: normalizedFinalResponse,
@@ -1632,6 +1639,8 @@ export class ReceiptChatService extends ServiceMap.Service<
                     writeFinalResponse(normalizedFinalResponse)
                   } catch (error) {
                     await recordChatTurnFailed({
+                      dataDir: receiptDataDir,
+                      organizationId,
                       threadId,
                       runId: requestId,
                       errorMessage: toReadableErrorMessage(error),
@@ -1652,6 +1661,8 @@ export class ReceiptChatService extends ServiceMap.Service<
                       abortSignal,
                     })
                   await recordChatTurnProgress({
+                    dataDir: receiptDataDir,
+                    organizationId,
                     threadId,
                     runId: requestId,
                     summary:
@@ -1733,6 +1744,8 @@ export class ReceiptChatService extends ServiceMap.Service<
                     updatedAt: Date.now(),
                   })
                   await recordChatTurnProgress({
+                    dataDir: receiptDataDir,
+                    organizationId,
                     threadId,
                     runId: requestId,
                     summary: initialProgressSummary,
@@ -1768,6 +1781,8 @@ export class ReceiptChatService extends ServiceMap.Service<
                     ) {
                       lastRecordedProgressSummary = normalizedSummary
                       void recordChatTurnProgress({
+                        dataDir: receiptDataDir,
+                        organizationId,
                         threadId,
                         runId: requestId,
                         summary: normalizedSummary,
@@ -1779,6 +1794,7 @@ export class ReceiptChatService extends ServiceMap.Service<
                     jobId: enqueuedJobId,
                     sessionStream,
                     initialRunId: requestId,
+                    dataDir: receiptDataDir,
                     initialSummary: initialProgressSummary,
                     abortSignal: progressAbortController.signal,
                     onProgress: writeJobProgress,
@@ -1802,6 +1818,8 @@ export class ReceiptChatService extends ServiceMap.Service<
                       const failureResponse =
                         formatReceiptJobFailureResponse(settledJob)
                       await recordChatTurnFailed({
+                        dataDir: receiptDataDir,
+                        organizationId,
                         threadId,
                         runId: requestId,
                         errorMessage: failureResponse,
@@ -1829,6 +1847,8 @@ export class ReceiptChatService extends ServiceMap.Service<
                     const normalizedFinalResponse =
                       normalizeFinalAnswerForChat(finalResponse)
                     await recordChatTurnCompleted({
+                      dataDir: receiptDataDir,
+                      organizationId,
                       threadId,
                       runId: requestId,
                       assistantText: normalizedFinalResponse,
@@ -1865,6 +1885,8 @@ export class ReceiptChatService extends ServiceMap.Service<
                       reason: 'chat stream stopped before Receipt finished',
                     })
                     await recordChatTurnFailed({
+                      dataDir: receiptDataDir,
+                      organizationId,
                       threadId,
                       runId: requestId,
                       errorMessage: stoppedResponse,
@@ -1881,6 +1903,8 @@ export class ReceiptChatService extends ServiceMap.Service<
                   }
                   if (factoryTurnStarted && !factoryTurnSettled) {
                     await recordChatTurnFailed({
+                      dataDir: receiptDataDir,
+                      organizationId,
                       threadId,
                       runId: requestId,
                       errorMessage: toReadableErrorMessage(error),
@@ -1890,6 +1914,8 @@ export class ReceiptChatService extends ServiceMap.Service<
                   }
                   if (chatTurnStarted && !chatTurnTerminalRecorded) {
                     await recordChatTurnFailed({
+                      dataDir: receiptDataDir,
+                      organizationId,
                       threadId,
                       runId: requestId,
                       errorMessage: toReadableErrorMessage(error),

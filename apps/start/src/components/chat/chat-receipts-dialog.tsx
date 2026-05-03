@@ -18,10 +18,12 @@ import {
   DialogTrigger,
 } from '@receipt/ui/dialog'
 import { cn } from '@receipt/utils'
+import type {
+  ChatReceiptViewerData,
+  ChatReceiptViewerRecord,
+} from '@/lib/frontend/chat/chat-receipts.functions'
 import {
   getChatReceiptViewerData,
-  type ChatReceiptViewerData,
-  type ChatReceiptViewerRecord,
 } from '@/lib/frontend/chat/chat-receipts.functions'
 import { queries } from '@/integrations/zero'
 import { CACHE_CHAT_NAV } from '@/integrations/zero/query-cache-policy'
