@@ -14,14 +14,15 @@ Implement the bridge between cloud workers and the user's local credentialed CLI
 
 ```txt
 Cloud worker
-  -> receipt proxy aws sts get-caller-identity
+  -> aws sts get-caller-identity
+  -> VM PATH shim
   -> hosted server proxy router
   -> user's active receipt connect session
   -> local aws CLI runs with user's local credentials
   -> stdout/stderr/exit code stream back to worker
 ```
 
-This is command-level proxying for known local CLI binaries. It is not an AWS protocol proxy, not a generic cloud SDK proxy, and not local worker execution.
+This is command-level proxying for advertised local CLI binaries. It is not an AWS protocol proxy, not a generic cloud SDK proxy, and not local worker execution.
 
 ## Local vs Remote Boundary
 
@@ -69,14 +70,16 @@ Local machine does not:
    - az
    - kubectl
 6. Existing cloud job flow runs.
-7. Worker executes normal local/cloud commands inside the remote checkout.
-8. When worker needs user-local credentialed CLI access, it calls:
-   receipt proxy <capability> [...args]
-9. Server routes the request to the user's active `receipt connect` session.
-10. Local machine runs the requested argv command.
-11. stdout/stderr/exit code stream back to the worker.
-12. The command request and result are recorded in receipts/logs.
-13. Worker continues, commits, pushes, and opens a PR or reports the result branch.
+7. Worker asks the gateway which connected local CLI capabilities are available for the job's user.
+8. Worker generates VM PATH shims for every connected capability.
+9. Worker prepends the shim directory to PATH before running Codex/build/test commands.
+10. Codex runs normal commands, such as `aws sts get-caller-identity`.
+11. The VM shim forwards the command to the hosted proxy router.
+12. Server routes the request to the user's active `receipt connect` session.
+13. Local machine runs the requested argv command.
+14. stdout/stderr/exit code stream back to the worker.
+15. The command request and result are recorded in receipts/logs.
+16. Worker continues, commits, pushes, and opens a PR or reports the result branch.
 ```
 
 For MVP, repo and branch selection do not need new UI. Default `baseBranch` to `main` when it is omitted by the existing job flow. Keep the worker contract able to accept `baseBranch` so a repo/branch picker can be added later without reworking worker internals.
@@ -119,6 +122,8 @@ Example:
   "argv": ["aws", "sts", "get-caller-identity"]
 }
 ```
+
+Workers normally should not call this contract directly from Codex prompts. The worker should create transparent command shims in the VM, and those shims should call this contract behind the scenes.
 
 Response:
 
@@ -188,13 +193,15 @@ Example capability registration:
 }
 ```
 
-For MVP, the capability list can be built from a fixed set of known command names:
+For MVP, start with a fixed set of known command names:
 
 - `aws`
 - `gh`
 - `gcloud`
 - `az`
 - `kubectl`
+
+The desired product behavior is broader than this initial list: anything the user's connected local CLI advertises should become available in the VM. The fixed list is only a bootstrap list for capability detection.
 
 ## CLI Login Mechanism
 
@@ -213,6 +220,19 @@ Use Better Auth as the identity layer. The CLI should use a browser or device-co
 The important invariant is that each connected CLI session belongs to exactly one hosted app user.
 
 ## Server Responsibilities
+
+Add a server-side Receipt Connect Gateway. This can be a module inside the existing hosted app/runtime for MVP, not a separate deployable service.
+
+The gateway is the reverse-command router:
+
+```txt
+Cloud worker / VM
+  -> Receipt Connect Gateway
+  -> user's active receipt connect session
+  -> user's local CLI
+```
+
+The local machine opens the outbound connection to the hosted server. Cloud workers never connect directly to the user's machine.
 
 Add server-side support for:
 
@@ -237,29 +257,58 @@ The server needs to answer:
 
 ## Worker Responsibilities
 
-Add a worker-visible command:
+The worker should make connected local CLIs available transparently in the VM. Codex should not need to know about `receipt connect` or call a special proxy command.
 
-```sh
-receipt proxy <capability> [...args]
+At worker boot:
+
+```txt
+1. Ask the Receipt Connect Gateway for this user's active capabilities.
+2. Create a shim directory, such as `/opt/receipt-proxy/bin`.
+3. Generate one executable shim per connected capability.
+4. Prepend the shim directory to PATH for Codex/build/test execution.
+5. Run Codex normally.
 ```
 
-Examples:
+If the user has connected local `aws`, `gh`, and `kubectl`, then the VM should expose:
+
+```txt
+/opt/receipt-proxy/bin/aws
+/opt/receipt-proxy/bin/gh
+/opt/receipt-proxy/bin/kubectl
+```
+
+Each shim forwards argv to the proxy layer:
 
 ```sh
-receipt proxy aws sts get-caller-identity
-receipt proxy aws cloudformation deploy --stack-name example --template-file template.yml
-receipt proxy gh auth status
+#!/usr/bin/env sh
+exec receipt proxy aws "$@"
+```
+
+With PATH configured, Codex and scripts can run normal commands:
+
+```sh
+aws sts get-caller-identity
+aws cloudformation deploy --stack-name example --template-file template.yml
+gh auth status
+kubectl get pods
 ```
 
 Worker behavior:
 
-- Build a proxy request from the command args.
-- Send it to the hosted server with job/user context.
-- Stream command output back into the worker process.
-- Exit with the same exit code as the local command.
-- Fail clearly if the user has no active `receipt connect` session or the capability is unavailable.
+- Generate shims only for capabilities that are actively connected for the job's user.
+- Do not shadow commands that are not connected locally.
+- Preserve stdout/stderr/exit semantics so Codex and scripts behave as if the command ran normally.
+- Fail clearly if a connected session disappears while a shimmed command is running.
+- Keep `receipt proxy <capability> [...args]` as an internal worker helper used by shims, not as the main interface Codex is expected to call.
 
-This lets Codex use the proxy explicitly without pretending the remote VM has the user's credentials installed locally.
+The clean rule is:
+
+```txt
+Connected locally = available in VM.
+Not connected locally = leave VM PATH alone.
+```
+
+This lets Codex work normally while the VM borrows user-local CLI credentials through `receipt connect`.
 
 ## Receipts and Audit Trail
 
@@ -298,8 +347,10 @@ This is for traceability and debugging, not an MVP permission engine.
    - Record receipts/logs.
 
 4. Worker integration
-   - Add `receipt proxy <capability> [...args]`.
-   - Route proxy requests through the server.
+   - Add internal `receipt proxy <capability> [...args]` helper used by VM shims.
+   - Generate PATH shims for connected capabilities.
+   - Prepend the shim directory to PATH before running Codex/build/test commands.
+   - Route shimmed proxy requests through the server.
    - Preserve stdout/stderr/exit semantics for Codex and scripts.
 
 5. Existing job flow integration
@@ -318,11 +369,10 @@ Do not build these in the first version:
 - Local VM execution.
 - Patch apply-back to the local machine.
 - Local SQLite requirement for cloud execution.
-- Transparent CLI shims for every tool.
 - Full repo/branch picker UI.
 
 ## Core Principle
 
 Cloud workers do the work. The local machine only lends already-authenticated command access through `receipt connect`.
 
-Keep the MVP small: Better Auth CLI login, persistent local connection, command proxy routing, worker-side `receipt proxy`, and receipts for traceability.
+Keep the MVP small: Better Auth CLI login, persistent local connection, command proxy routing, VM PATH shims for connected local CLI capabilities, and receipts for traceability.
