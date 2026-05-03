@@ -14,6 +14,7 @@ import { AvatarUploadField } from '@/components/settings/avatar-upload'
 import { locales } from '@/paraglide/runtime.js'
 import { m } from '@/paraglide/messages.js'
 import { useAccountPageLogic } from './account-page.logic'
+import { ReceiptConnectStatusSection } from './receipt-connect-status'
 
 /**
  * User account settings page for profile information.
@@ -174,6 +175,8 @@ export function AccountPage() {
           </Select>
         }
       />
+
+      <ReceiptConnectStatusSection />
 
       <Form
         title={m.settings_account_logout_title()}
