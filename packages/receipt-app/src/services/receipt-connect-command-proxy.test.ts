@@ -15,10 +15,14 @@ import {
 
 const tmpDirs: string[] = [];
 const originalConnectEnv = {
+  RECEIPT_CONNECT_PROD_GATEWAY_URL: process.env.RECEIPT_CONNECT_PROD_GATEWAY_URL,
   RECEIPT_CONNECT_PROD_URL: process.env.RECEIPT_CONNECT_PROD_URL,
   RECEIPT_CONNECT_DEV_URL: process.env.RECEIPT_CONNECT_DEV_URL,
+  RECEIPT_CONNECT_GATEWAY_URL: process.env.RECEIPT_CONNECT_GATEWAY_URL,
   RECEIPT_CONNECT_LOCAL_SERVER_URL: process.env.RECEIPT_CONNECT_LOCAL_SERVER_URL,
   RECEIPT_CONNECT_LOCAL_AUTH_URL: process.env.RECEIPT_CONNECT_LOCAL_AUTH_URL,
+  RECEIPT_PROXY_SERVER_URL: process.env.RECEIPT_PROXY_SERVER_URL,
+  RECEIPT_SERVER_URL: process.env.RECEIPT_SERVER_URL,
 };
 
 afterEach(async () => {
@@ -137,6 +141,7 @@ describe("Receipt Connect command proxy", () => {
   });
 
   it("resolves receipt connect target names from config", () => {
+    process.env.RECEIPT_CONNECT_PROD_GATEWAY_URL = "https://connect.receipt.example.com/";
     process.env.RECEIPT_CONNECT_PROD_URL = "https://receipt.example.com/";
     process.env.RECEIPT_CONNECT_DEV_URL = "https://dev.receipt.example.com/";
     process.env.RECEIPT_CONNECT_LOCAL_SERVER_URL = "http://127.0.0.1:8787/";
@@ -144,7 +149,7 @@ describe("Receipt Connect command proxy", () => {
 
     expect(resolveReceiptConnectEndpoint()).toMatchObject({
       name: "prod",
-      serverUrl: "https://receipt.example.com",
+      serverUrl: "https://connect.receipt.example.com",
       authUrl: "https://receipt.example.com",
     });
     expect(resolveReceiptConnectEndpoint({ target: "dev" })).toMatchObject({
@@ -160,12 +165,26 @@ describe("Receipt Connect command proxy", () => {
 
   it("requires config for the production target until the hosted URL is known", () => {
     delete process.env.RECEIPT_CONNECT_PROD_URL;
+    delete process.env.RECEIPT_CONNECT_PROD_GATEWAY_URL;
     delete process.env.RECEIPT_CONNECT_URL;
     delete process.env.RECEIPT_APP_URL;
+    process.env.RECEIPT_SERVER_URL = "https://receipt-runtime.example.com";
 
     expect(() => resolveReceiptConnectEndpoint()).toThrow(
       "receipt connect production URL is not configured yet.",
     );
+  });
+
+  it("keeps the local target bound to the local connect gateway by default", () => {
+    delete process.env.RECEIPT_CONNECT_LOCAL_SERVER_URL;
+    delete process.env.RECEIPT_CONNECT_GATEWAY_URL;
+    delete process.env.RECEIPT_PROXY_SERVER_URL;
+    process.env.RECEIPT_SERVER_URL = "https://receipt-runtime.example.com";
+
+    expect(resolveReceiptConnectEndpoint({ target: "local" })).toMatchObject({
+      name: "local",
+      serverUrl: "http://127.0.0.1:8787",
+    });
   });
 
   it("writes executable shims for active capabilities", async () => {
@@ -184,7 +203,7 @@ describe("Receipt Connect command proxy", () => {
     const body = await fs.readFile(path.join(shimDir, "aws"), "utf-8");
     const stat = await fs.stat(path.join(shimDir, "aws"));
     expect(body).toContain("proxy exec --capability 'aws'");
-    expect(body).toContain("RECEIPT_PROXY_SERVER_URL='http://receipt.example'");
+    expect(body).toContain("RECEIPT_CONNECT_GATEWAY_URL='http://receipt.example'");
     expect(stat.mode & 0o111).not.toBe(0);
   });
 });

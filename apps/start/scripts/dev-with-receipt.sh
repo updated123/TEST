@@ -147,6 +147,7 @@ CHILD_NAMES+=("receipt runtime")
 
 unset PORT
 export RECEIPT_SERVER_URL="${RECEIPT_SERVER_URL:-http://localhost:${RECEIPT_PORT}}"
+export RECEIPT_CONNECT_GATEWAY_URL="${RECEIPT_CONNECT_GATEWAY_URL:-http://localhost:${RECEIPT_PORT}}"
 export VITE_ZERO_CACHE_URL="${ZERO_CACHE_URL}"
 
 (

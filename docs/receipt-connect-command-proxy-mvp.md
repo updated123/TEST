@@ -270,12 +270,21 @@ receipt proxy exec --capability aws -- sts get-caller-identity
 is intentionally not packaged until the hosted deployment URL is finalized. It
 resolves URLs from config instead of requiring users to paste raw URLs:
 
-- `receipt connect`: production, from `RECEIPT_CONNECT_PROD_URL` or `RECEIPT_CONNECT_URL`; currently fails clearly when no production URL is configured.
+- `receipt connect`: production, from `RECEIPT_CONNECT_PROD_GATEWAY_URL`, `RECEIPT_CONNECT_PROD_URL`, or `RECEIPT_CONNECT_URL`; currently fails clearly when no production URL is configured.
 - `receipt connect dev`: hosted development/staging, from `RECEIPT_CONNECT_DEV_URL`.
-- `receipt connect local`: local runtime, defaulting to `http://127.0.0.1:8787` for the gateway and `BETTER_AUTH_URL` or `http://127.0.0.1:3000` for browser auth.
+- `receipt connect local`: local developer runtime, defaulting to `http://127.0.0.1:8787` for the gateway and `BETTER_AUTH_URL` or `http://127.0.0.1:3000` for browser auth.
 
 `--server-url` and `--auth-url` remain escape hatches for self-hosted or smoke-test
 setups, but they are not the normal user-facing path.
+
+`127.0.0.1:8787` is only the local developer Receipt runtime/gateway used by
+`receipt connect local`. Hosted workers must not infer the connect gateway from
+localhost. In hosted mode the app and workers use an explicit Receipt Connect
+gateway URL, preferably `RECEIPT_CONNECT_GATEWAY_URL` or the environment-specific
+`RECEIPT_CONNECT_PROD_GATEWAY_URL`. `RECEIPT_SERVER_URL` is not part of Receipt
+Connect resolution. Even when the same hosted process serves jobs and the
+Connect gateway, the credential-proxy path must be configured through the
+Connect gateway variable so it is an explicit deployment choice.
 
 `receipt connect` opens the browser login first, then scans the configured local
 CLI capability list after the Better Auth callback succeeds. That lets the
@@ -301,6 +310,12 @@ The server exposes:
 - `GET /connect/ws` for the long-lived local CLI websocket.
 - `GET /connect/capabilities` so workers can see active capability names and the current capability manifest.
 - `POST /connect/commands` for argv-only command requests routed to the active local session.
+
+These endpoints are a relay, not a remote shell. The hosted Receipt runtime can
+host the gateway module, but credentialed commands still execute only inside the
+user's `receipt connect` process on the user's machine. The server stores active
+sessions, validates actor-scoped JWTs, forwards argv, and records receipts; it
+does not run `aws`, `gcloud`, `kubectl`, or other local capabilities itself.
 
 The worker runtime generates transparent PATH shims before Codex starts. If `/connect/capabilities` reports an active `aws` connection, the worker writes:
 

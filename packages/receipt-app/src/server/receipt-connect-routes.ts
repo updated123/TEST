@@ -110,6 +110,9 @@ export const registerReceiptConnectRoutes = (input: {
 }): void => {
   const { app, gateway } = input;
 
+  // Receipt Connect is a relay only. The server tracks user-scoped websocket
+  // sessions and forwards argv requests; credentialed CLI processes execute on
+  // the user's `receipt connect` machine, not inside the hosted Receipt runtime.
   app.get(
     "/connect/ws",
     upgradeWebSocket(async (c) => {

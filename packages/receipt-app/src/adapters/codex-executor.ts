@@ -295,7 +295,9 @@ const prepareReceiptCommandProxyShimDir = async (
   workspacePath: string,
 ): Promise<string | undefined> => {
   if (env.RECEIPT_CONNECT_AUTO_SHIMS === "0") return undefined;
-  const serverUrl = env.RECEIPT_PROXY_SERVER_URL ?? env.RECEIPT_SERVER_URL;
+  const serverUrl =
+    env.RECEIPT_CONNECT_GATEWAY_URL
+    ?? env.RECEIPT_PROXY_SERVER_URL;
   const userId = env.RECEIPT_CONNECT_USER_ID;
   if (!userId?.trim()) return undefined;
   const manifest = await fetchReceiptConnectCapabilityManifest({

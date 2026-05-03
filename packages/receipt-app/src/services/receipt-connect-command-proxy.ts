@@ -280,7 +280,11 @@ export const resolveReceiptConnectEndpoint = (input: {
 
   if (target === "local") {
     const serverUrl = normalizeUrl(
-      envString("RECEIPT_CONNECT_LOCAL_SERVER_URL", "RECEIPT_PROXY_SERVER_URL", "RECEIPT_SERVER_URL")
+      envString(
+        "RECEIPT_CONNECT_LOCAL_SERVER_URL",
+        "RECEIPT_CONNECT_GATEWAY_URL",
+        "RECEIPT_PROXY_SERVER_URL",
+      )
         || `http://127.0.0.1:${process.env.RECEIPT_PORT?.trim() || process.env.PORT?.trim() || "8787"}`,
     );
     const authUrl = normalizeUrl(
@@ -293,19 +297,23 @@ export const resolveReceiptConnectEndpoint = (input: {
 
   const prefix = target === "dev" ? "DEV" : "PROD";
   const serverUrl = input.authUrl?.trim()
-    ? envString(`RECEIPT_CONNECT_${prefix}_SERVER_URL`, `RECEIPT_CONNECT_${prefix}_URL`)
+    ? envString(
+      `RECEIPT_CONNECT_${prefix}_GATEWAY_URL`,
+      `RECEIPT_CONNECT_${prefix}_SERVER_URL`,
+      `RECEIPT_CONNECT_${prefix}_URL`,
+    )
     : envString(
+      `RECEIPT_CONNECT_${prefix}_GATEWAY_URL`,
       `RECEIPT_CONNECT_${prefix}_SERVER_URL`,
       `RECEIPT_CONNECT_${prefix}_URL`,
       target === "prod" ? "RECEIPT_CONNECT_URL" : "RECEIPT_CONNECT_DEV_URL",
       target === "prod" ? "RECEIPT_APP_URL" : "RECEIPT_DEV_APP_URL",
-      ...(target === "dev" ? ["RECEIPT_SERVER_URL"] : []),
     );
   if (!serverUrl) {
     throw new Error(
       target === "prod"
-        ? "receipt connect production URL is not configured yet. Set RECEIPT_CONNECT_PROD_URL or RECEIPT_CONNECT_URL."
-        : "receipt connect dev URL is not configured. Set RECEIPT_CONNECT_DEV_URL.",
+        ? "receipt connect production URL is not configured yet. Set RECEIPT_CONNECT_PROD_GATEWAY_URL, RECEIPT_CONNECT_PROD_URL, or RECEIPT_CONNECT_URL."
+        : "receipt connect dev URL is not configured. Set RECEIPT_CONNECT_DEV_GATEWAY_URL or RECEIPT_CONNECT_DEV_URL.",
     );
   }
   return {
@@ -316,7 +324,6 @@ export const resolveReceiptConnectEndpoint = (input: {
       `RECEIPT_CONNECT_${prefix}_URL`,
       target === "prod" ? "RECEIPT_CONNECT_URL" : "RECEIPT_CONNECT_DEV_URL",
       target === "prod" ? "RECEIPT_APP_URL" : "RECEIPT_DEV_APP_URL",
-      ...(target === "dev" ? ["RECEIPT_SERVER_URL"] : []),
     ) || serverUrl),
   };
 };
@@ -324,8 +331,8 @@ export const resolveReceiptConnectEndpoint = (input: {
 export const normalizeReceiptConnectServerUrl = (serverUrl: string | undefined): string => {
   const raw =
     serverUrl?.trim()
+    || process.env.RECEIPT_CONNECT_GATEWAY_URL?.trim()
     || process.env.RECEIPT_PROXY_SERVER_URL?.trim()
-    || process.env.RECEIPT_SERVER_URL?.trim()
     || `http://127.0.0.1:${process.env.PORT ?? "8787"}`;
   return normalizeUrl(raw);
 };
@@ -810,7 +817,7 @@ export const writeReceiptProxyShims = async (input: {
     const target = path.join(input.shimDir, capability);
     const body = [
       "#!/bin/sh",
-      `export RECEIPT_PROXY_SERVER_URL=${shellQuote(normalizeReceiptConnectServerUrl(input.serverUrl))}`,
+      `export RECEIPT_CONNECT_GATEWAY_URL=${shellQuote(normalizeReceiptConnectServerUrl(input.serverUrl))}`,
       ...(input.token ? [`export RECEIPT_CONNECT_TOKEN=${shellQuote(input.token)}`] : []),
       ...(input.userId ? [`export RECEIPT_CONNECT_USER_ID=${shellQuote(input.userId)}`] : []),
       `exec bun ${shellQuote(input.cliPath ?? receiptCliPath())} proxy exec --capability ${shellQuote(capability)} -- "$@"`,

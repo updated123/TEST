@@ -2,7 +2,6 @@ import { getRequestHeaders } from '@tanstack/react-start/server'
 import { issueReceiptConnectJwt } from '@receipt/app/receipt-connect-auth'
 import { getSessionFromHeaders } from '@/lib/backend/auth/services/server-session.service'
 
-const DEFAULT_RECEIPT_SERVER_URL = 'http://127.0.0.1:8787'
 const RECEIPT_CONNECT_STATUS_TIMEOUT_MS = 3_000
 
 export type ReceiptConnectCapabilityView = {
@@ -44,13 +43,14 @@ const asString = (value: unknown): string | undefined =>
     ? value.trim()
     : undefined
 
-const normalizeReceiptServerUrl = (): string =>
-  (
+const normalizeReceiptConnectGatewayUrl = (): string | undefined => {
+  const value =
+    process.env.RECEIPT_CONNECT_GATEWAY_URL?.trim() ||
     process.env.RECEIPT_CONNECT_SERVER_URL?.trim() ||
-    process.env.RECEIPT_PROXY_SERVER_URL?.trim() ||
-    process.env.RECEIPT_SERVER_URL?.trim() ||
-    DEFAULT_RECEIPT_SERVER_URL
-  ).replace(/\/+$/, '')
+    process.env.RECEIPT_PROXY_SERVER_URL?.trim()
+
+  return value ? value.replace(/\/+$/, '') : undefined
+}
 
 const sortedUnique = (values: ReadonlyArray<string>): ReadonlyArray<string> =>
   [...new Set(values.map((value) => value.trim()).filter(Boolean))].sort()
@@ -126,12 +126,22 @@ export async function getReceiptConnectStatusAction(): Promise<ReceiptConnectSta
   }
 
   const organizationId = session.session.activeOrganizationId ?? undefined
+  const gatewayUrl = normalizeReceiptConnectGatewayUrl()
+  if (!gatewayUrl) {
+    return offlineStatus({
+      userId: session.user.id,
+      organizationId,
+      runtimeReachable: false,
+      error: 'Receipt Connect gateway is not configured.',
+    })
+  }
+
   const token = issueReceiptConnectJwt({
     userId: session.user.id,
     organizationId,
     sessionId: session.session.id,
   })
-  const url = new URL(`${normalizeReceiptServerUrl()}/connect/capabilities`)
+  const url = new URL(`${gatewayUrl}/connect/capabilities`)
   url.searchParams.set('userId', session.user.id)
 
   const controller = new AbortController()
