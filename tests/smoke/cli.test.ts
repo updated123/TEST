@@ -74,6 +74,44 @@ test("cli: help and jobs commands are available", async () => {
   }
 }, 60_000);
 
+test("cli: connect setup reports locally installed capabilities", async () => {
+  const dataDir = await createTempDir("receipt-cli-connect-setup");
+  const binDir = await createTempDir("receipt-cli-connect-setup-bin");
+  try {
+    await createExecutable(binDir, "receipt-test-cli", [
+      "#!/usr/bin/env sh",
+      "echo receipt-test-cli",
+    ]);
+
+    const result = await run([
+      "connect",
+      "setup",
+      "--json",
+      "--capability",
+      "receipt-test-cli",
+      "--capability",
+      "receipt-missing-cli",
+    ], {
+      DATA_DIR: dataDir,
+      RECEIPT_DATA_DIR: dataDir,
+      PATH: `${binDir}:${process.env.PATH ?? ""}`,
+    });
+
+    expect(result.code).toBe(0);
+    const parsed = JSON.parse(result.stdout) as {
+      readonly ok: boolean;
+      readonly found: readonly string[];
+      readonly missing: readonly string[];
+    };
+    expect(parsed.ok).toBe(true);
+    expect(parsed.found).toEqual(["receipt-test-cli"]);
+    expect(parsed.missing).toEqual(["receipt-missing-cli"]);
+  } finally {
+    await fs.rm(dataDir, { recursive: true, force: true });
+    await fs.rm(binDir, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test("cli: doctor reports binary and auth status in json", async () => {
   const dataDir = await createTempDir("receipt-cli-doctor");
   const binDir = await createTempDir("receipt-cli-doctor-bin");

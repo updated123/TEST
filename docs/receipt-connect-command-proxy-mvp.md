@@ -244,6 +244,7 @@ Current MVP command surface:
 receipt connect
 receipt connect dev
 receipt connect local
+receipt connect setup --json
 receipt proxy exec --capability aws -- sts get-caller-identity
 ```
 
@@ -256,6 +257,11 @@ config instead of requiring users to paste raw URLs:
 
 `--server-url` and `--auth-url` remain escape hatches for self-hosted or smoke-test
 setups, but they are not the normal user-facing path.
+
+`receipt connect` automatically scans the configured local CLI capability list
+before opening the browser login. `receipt connect setup` is only a dry-run
+diagnostic that reports which commands are installed locally; it is not a
+separate required setup step.
 
 Normal `receipt connect` auth is Better Auth backed:
 

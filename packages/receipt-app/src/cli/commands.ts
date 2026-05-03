@@ -22,6 +22,7 @@ import {
 import { repoKeyForRoot } from "../services/factory-chat-profiles";
 import {
   connectReceiptCommandProxy,
+  DEFAULT_RECEIPT_CONNECT_COMMANDS,
   detectReceiptConnectCapabilities,
   executeReceiptProxyCommand,
   resolveReceiptConnectEndpoint,
@@ -484,12 +485,65 @@ const stringFlagValues = (flags: Flags, key: string): ReadonlyArray<string> => {
   return typeof value === "string" ? [value] : [];
 };
 
+const requestedReceiptConnectCommands = (flags: Flags): ReadonlyArray<string> => {
+  const explicit = [
+    ...stringFlagValues(flags, "capability"),
+    ...stringFlagValues(flags, "capabilities").flatMap((value) => value.split(",")),
+  ]
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return explicit.length > 0 ? explicit : [...DEFAULT_RECEIPT_CONNECT_COMMANDS];
+};
+
+const commandConnectSetup = async (flags: Flags): Promise<void> => {
+  const requested = requestedReceiptConnectCommands(flags);
+  const capabilities = await detectReceiptConnectCapabilities({ commands: requested });
+  const found = Object.keys(capabilities).sort();
+  const missing = requested
+    .filter((command, index, commands) => commands.indexOf(command) === index)
+    .filter((command) => !capabilities[command])
+    .sort();
+
+  if (flags.json === true || flags.json === "true") {
+    console.log(JSON.stringify({
+      ok: found.length > 0,
+      found,
+      missing,
+      capabilities,
+    }, null, 2));
+    return;
+  }
+
+  if (found.length > 0) {
+    console.log(`receipt connect setup: found ${found.join(", ")}`);
+  } else {
+    console.log("receipt connect setup: no supported local CLI capabilities found");
+  }
+  if (missing.length > 0) {
+    console.log(`missing: ${missing.join(", ")}`);
+  }
+};
+
 const commandConnect = async (args: ReadonlyArray<string>, flags: Flags): Promise<void> => {
+  const subcommand = args[0];
+  if (subcommand === "setup" || subcommand === "doctor" || subcommand === "check") {
+    await commandConnectSetup(flags);
+    return;
+  }
+
+  const requested = requestedReceiptConnectCommands(flags);
+  const capabilities = await detectReceiptConnectCapabilities({ commands: requested });
+  const capabilityNames = Object.keys(capabilities).sort();
+  if (capabilityNames.length === 0) {
+    throw new Error("no supported local CLI capabilities were found; run `receipt connect setup` to inspect local CLI detection");
+  }
+
   const endpoint = resolveReceiptConnectEndpoint({
-    target: args[0],
+    target: subcommand,
     serverUrl: asString(flags, "server-url"),
     authUrl: asString(flags, "auth-url"),
   });
+  console.error(`receipt connect capabilities: ${capabilityNames.join(", ")}`);
   const login = await loginReceiptConnectCli({
     serverUrl: endpoint.serverUrl,
     authUrl: endpoint.authUrl,
@@ -497,15 +551,6 @@ const commandConnect = async (args: ReadonlyArray<string>, flags: Flags): Promis
       console.error(message);
     },
   });
-  const explicitCapabilities = [
-    ...stringFlagValues(flags, "capability"),
-    ...stringFlagValues(flags, "capabilities").flatMap((value) => value.split(",")),
-  ]
-    .map((value) => value.trim())
-    .filter(Boolean);
-  const capabilities = explicitCapabilities.length > 0
-    ? await detectReceiptConnectCapabilities({ commands: explicitCapabilities })
-    : await detectReceiptConnectCapabilities();
   await connectReceiptCommandProxy({
     serverUrl: endpoint.serverUrl,
     token: login.token,

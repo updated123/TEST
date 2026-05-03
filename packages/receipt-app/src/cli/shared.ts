@@ -12,19 +12,17 @@ export const isInteractiveTerminal = (): boolean =>
 export const printUsage = (): void => {
   console.log(`receipt <command> [args]
 
-In this repo, prefer:
-  bun run factory
-  bun src/cli.ts factory
+Primary commands:
+  receipt connect [prod|dev|local] [--capability <name>...]
+  receipt connect setup [--json] [--capability <name>...]
+  receipt factory [init|run|create|compose|watch|inspect|replay|replay-chat|analyze|parse|investigate|audit|resume|note|react|promote|cancel|cleanup|archive|abort-job|steer|follow-up|experiment|codex-probe]
+  receipt doctor [--json] [--output-file <path>] [--repo-root <path>]
 
-Agent-friendly defaults:
+Worker/debug commands:
   use --json for machine-readable reads
   use --output-file <path> on large read commands
   keep mutations explicit: receipt abort, receipt factory note|react|promote|cancel|cleanup|archive|steer|follow-up|abort-job
 
-Commands:
-  receipt new <agent-id> [--template basic|assistant-tool|human-loop|merge]
-  receipt dev
-  receipt run <agent-id> --problem <text> [--stream agents/<agentId>] [--run-id <runId>] [--max-iterations <n>] [--workspace <path>]
   receipt trace <run-id|stream> [--json] [--output-file <path>]
   receipt replay <run-id|stream> [--output-file <path>]
   receipt dst [<prefix>] [--context] [--json] [--limit <n>] [--strict] [--output-file <path>]
@@ -43,13 +41,15 @@ Commands:
   receipt jobs follow-up <job-id> [--payload-json <json>]
   receipt jobs abort <job-id> [--reason <text>]
   receipt abort <job-id> [--reason <text>]
-  receipt connect [prod|dev|local] [--capability <name>...]
   receipt proxy exec --capability <name> -- <args...>
   receipt memory <read|search|summarize|commit|diff> <scope> [options]
   receipt memory prefs <list|add|remove> [options]
   receipt sessions <search|read> [args] [options]
-  receipt doctor [--json] [--output-file <path>] [--repo-root <path>]
-  receipt factory [init|run|create|compose|watch|inspect|replay|replay-chat|analyze|parse|investigate|audit|resume|note|react|promote|cancel|cleanup|archive|abort-job|steer|follow-up|experiment|codex-probe]`);
+
+Legacy agent-framework commands:
+  receipt new <agent-id> [--template basic|assistant-tool|human-loop|merge]
+  receipt dev
+  receipt run <agent-id> --problem <text> [--stream agents/<agentId>] [--run-id <runId>] [--max-iterations <n>] [--workspace <path>]`);
 };
 
 export const parseArgs = (argv: ReadonlyArray<string>): ParsedArgs => {
