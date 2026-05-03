@@ -1,4 +1,5 @@
-import { defineConfig } from 'vite'
+import { createLogger, defineConfig } from 'vite'
+import type { Logger } from 'vite'
 import { fileURLToPath } from 'node:url'
 import { nitro } from 'nitro/vite'
 import { devtools } from '@tanstack/devtools-vite'
@@ -10,6 +11,42 @@ import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import viteReact from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+const shouldSuppressKnownBuildWarning = (message: string): boolean => {
+  if (
+    message.includes('Module level directives cause errors when bundled') &&
+    message.includes('"use client"') &&
+    message.includes('node_modules')
+  ) {
+    return true
+  }
+
+  return (
+    message.includes('[plugin unwasm]') &&
+    message.includes('shiki/dist/onig.wasm') &&
+    message.includes('falling back to module mode')
+  )
+}
+
+const createAppLogger = (): Logger => {
+  const logger = createLogger()
+  const warn = logger.warn.bind(logger)
+  const warnOnce = logger.warnOnce.bind(logger)
+
+  logger.warn = (message, options) => {
+    if (!shouldSuppressKnownBuildWarning(String(message))) {
+      warn(message, options)
+    }
+  }
+
+  logger.warnOnce = (message, options) => {
+    if (!shouldSuppressKnownBuildWarning(String(message))) {
+      warnOnce(message, options)
+    }
+  }
+
+  return logger
+}
+
 const config = defineConfig(({ command }) => {
   const isDevServer = command === 'serve'
 
@@ -19,6 +56,7 @@ const config = defineConfig(({ command }) => {
      * and server code resolve the same runtime flag values.
      */
     envPrefix: ['VITE_', 'ENABLE_'],
+    customLogger: createAppLogger(),
     resolve: {
       alias: [
         // Mermaid imports `dayjs` as an ESM default. The package's main entry is
@@ -51,6 +89,15 @@ const config = defineConfig(({ command }) => {
     },
     server: {
       allowedHosts: ['omarchy-1.echo-tailor.ts.net'],
+    },
+    build: {
+      chunkSizeWarningLimit: 1500,
+      rollupOptions: {
+        onwarn(warning, defaultHandler) {
+          if (shouldSuppressKnownBuildWarning(warning.message)) return
+          defaultHandler(warning)
+        },
+      },
     },
     optimizeDeps: {
       exclude: [

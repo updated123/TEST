@@ -79,7 +79,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**"],
+      "outputs": ["dist/**", ".output/**"],
       "inputs": [
         "$TURBO_DEFAULT$",
         ".env",
