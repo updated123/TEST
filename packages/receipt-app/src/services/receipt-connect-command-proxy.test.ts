@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -205,5 +206,57 @@ describe("Receipt Connect command proxy", () => {
     expect(body).toContain("proxy exec --capability 'aws'");
     expect(body).toContain("RECEIPT_CONNECT_GATEWAY_URL='http://receipt.example'");
     expect(stat.mode & 0o111).not.toBe(0);
+  });
+
+  it("keeps the connect process alive after the websocket opens", async () => {
+    const script = `
+      class MockWebSocket {
+        static OPEN = 1;
+        readyState = MockWebSocket.OPEN;
+        listeners = new Map();
+        constructor() {
+          setTimeout(() => {
+            this.listeners.get("open")?.({});
+          }, 0);
+        }
+        addEventListener(type, listener) {
+          this.listeners.set(type, listener);
+        }
+        send() {}
+      }
+      globalThis.WebSocket = MockWebSocket;
+      const { connectReceiptCommandProxy } = await import("./packages/receipt-app/src/services/receipt-connect-command-proxy.ts");
+      void connectReceiptCommandProxy({
+        serverUrl: "http://receipt-connect.test",
+        userId: "user-1",
+        capabilities: {
+          aws: { command: "aws", path: "/usr/local/bin/aws", source: "local-cli" },
+        },
+      });
+    `;
+    const child = spawn(process.execPath, ["-e", script], {
+      cwd: process.cwd(),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const exitPromise = new Promise<boolean>((resolve) => {
+      child.once("exit", () => {
+        resolve(true);
+      });
+    });
+    const exitedEarly = await Promise.race([
+      exitPromise,
+      new Promise<boolean>((resolve) => {
+        setTimeout(() => {
+          resolve(false);
+        }, 400);
+      }),
+    ]);
+
+    if (!exitedEarly) {
+      child.kill();
+      await exitPromise;
+    }
+
+    expect(exitedEarly).toBe(false);
   });
 });

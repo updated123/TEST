@@ -691,7 +691,6 @@ export const connectReceiptCommandProxy = async (input: {
         ws.send(JSON.stringify({ type: "heartbeat" }));
       }
     }, 20_000);
-    heartbeat.unref?.();
 
     ws.addEventListener("open", () => {
       opened = true;

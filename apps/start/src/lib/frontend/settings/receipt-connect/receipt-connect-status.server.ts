@@ -3,6 +3,7 @@ import { issueReceiptConnectJwt } from '@receipt/app/receipt-connect-auth'
 import { getSessionFromHeaders } from '@/lib/backend/auth/services/server-session.service'
 
 const RECEIPT_CONNECT_STATUS_TIMEOUT_MS = 3_000
+const DEFAULT_LOCAL_RECEIPT_CONNECT_PORT = '8787'
 
 export type ReceiptConnectCapabilityView = {
   readonly name: string
@@ -49,7 +50,12 @@ const normalizeReceiptConnectGatewayUrl = (): string | undefined => {
     process.env.RECEIPT_CONNECT_SERVER_URL?.trim() ||
     process.env.RECEIPT_PROXY_SERVER_URL?.trim()
 
-  return value ? value.replace(/\/+$/, '') : undefined
+  if (value) return value.replace(/\/+$/, '')
+  if (process.env.NODE_ENV === 'production') return undefined
+
+  const port =
+    process.env.RECEIPT_PORT?.trim() || DEFAULT_LOCAL_RECEIPT_CONNECT_PORT
+  return `http://127.0.0.1:${port}`
 }
 
 const sortedUnique = (values: ReadonlyArray<string>): ReadonlyArray<string> =>
