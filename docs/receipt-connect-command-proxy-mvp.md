@@ -251,7 +251,7 @@ receipt proxy exec --capability aws -- sts get-caller-identity
 `receipt connect` defaults to the production hosted app. It resolves URLs from
 config instead of requiring users to paste raw URLs:
 
-- `receipt connect`: production, from `RECEIPT_CONNECT_PROD_URL` or `RECEIPT_CONNECT_URL`.
+- `receipt connect`: production, using the CLI's packaged hosted URL unless `RECEIPT_CONNECT_PROD_URL` or `RECEIPT_CONNECT_URL` overrides it.
 - `receipt connect dev`: hosted development/staging, from `RECEIPT_CONNECT_DEV_URL`.
 - `receipt connect local`: local runtime, defaulting to `http://127.0.0.1:8787` for the gateway and `BETTER_AUTH_URL` or `http://127.0.0.1:3000` for browser auth.
 

@@ -125,6 +125,18 @@ describe("Receipt Connect command proxy", () => {
     });
   });
 
+  it("uses the packaged production target when no env override is set", () => {
+    delete process.env.RECEIPT_CONNECT_PROD_URL;
+    delete process.env.RECEIPT_CONNECT_URL;
+    delete process.env.RECEIPT_APP_URL;
+
+    expect(resolveReceiptConnectEndpoint()).toMatchObject({
+      name: "prod",
+      serverUrl: "https://app.receiptfactory.com",
+      authUrl: "https://app.receiptfactory.com",
+    });
+  });
+
   it("writes executable shims for active capabilities", async () => {
     const shimDir = await fs.mkdtemp(path.join(os.tmpdir(), "receipt-shims-"));
     tmpDirs.push(shimDir);
