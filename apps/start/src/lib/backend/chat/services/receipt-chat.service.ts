@@ -1,6 +1,4 @@
 import crypto from 'node:crypto'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import {
   convertToModelMessages,
   createUIMessageStream,
@@ -49,12 +47,6 @@ const MAX_RECEIPT_CHAIN_HOPS = 8
 const MAX_RECEIPT_CHAIN_DURATION_MS = 30 * 60_000
 const FACTORY_OBJECTIVE_PROGRESS_POLL_MS = 3_000
 const FACTORY_OBJECTIVE_PROGRESS_HEARTBEAT_MS = 20_000
-const AWS_CLI_TIMEOUT_MS = 30_000
-const AWS_CLI_MAX_BUFFER = 5 * 1024 * 1024
-const DEFAULT_AWS_REGION = 'us-east-1'
-const AWS_REGION_PATTERN =
-  /\b(?:af|ap|ca|cn|eu|il|me|mx|sa|us)-(?:central|east|north|northeast|northwest|south|southeast|southwest|west)-\d\b/i
-const AWS_PROFILE_PATTERN = /(?:--profile\s+|profile\s+)([A-Za-z0-9._-]+)/i
 const CODEX_CHILD_COMPLETED_PATTERN =
   /\bcodex child\s+([A-Za-z0-9_-]+)\s+completed\b/i
 const MERMAID_REQUEST_PATTERN =
@@ -64,8 +56,6 @@ const RECEIPT_INVESTIGATION_PATTERN =
 const RECEIPT_CONTEXT_MESSAGE_LIMIT = 8
 const RECEIPT_CONTEXT_MESSAGE_MAX_CHARS = 2_000
 const RECEIPT_CONTEXT_TOTAL_MAX_CHARS = 8_000
-
-const execFileAsync = promisify(execFile)
 
 const resolveReceiptFactoryProfileId = (): string =>
   process.env.RECEIPT_APP_CHAT_PROFILE_ID?.trim()
@@ -167,15 +157,6 @@ type ReceiptProgressRow = {
   readonly ts: number
   readonly eventType: string
   readonly bodyJson: string
-}
-
-type AwsRequestOptions = {
-  readonly region: string
-  readonly profile?: string
-}
-
-type AwsS3RequestOptions = {
-  readonly profile?: string
 }
 
 const isTerminalJobStatus = (status: string | undefined): boolean =>
@@ -621,23 +602,13 @@ const abortReceiptJob = async (input: {
 const resolveReceiptServerUrl = (): string =>
   process.env.RECEIPT_SERVER_URL?.trim() || DEFAULT_RECEIPT_SERVER_URL
 
-const shouldUseAwsEc2InventoryFastPath = (
-  userText: string | undefined,
-): boolean => {
-  const normalized = userText?.toLowerCase() ?? ''
-  if (!normalized.trim()) return false
-  return /\b(?:show|list|display|get|fetch|describe)\b/.test(normalized) &&
-    /\b(?:ec2|instances?)\b/.test(normalized)
-}
-
-const shouldUseAwsS3InventoryFastPath = (
-  userText: string | undefined,
-): boolean => {
-  const normalized = userText?.toLowerCase() ?? ''
-  if (!normalized.trim()) return false
-  return /\b(?:show|list|display|get|fetch|describe)\b/.test(normalized) &&
-    /\b(?:s3|buckets?)\b/.test(normalized)
-}
+const resolveReceiptConnectGatewayUrl = (): string =>
+  (
+    process.env.RECEIPT_CONNECT_GATEWAY_URL?.trim()
+    || process.env.RECEIPT_CONNECT_SERVER_URL?.trim()
+    || process.env.RECEIPT_PROXY_SERVER_URL?.trim()
+    || resolveReceiptServerUrl()
+  ).replace(/\/+$/, '')
 
 type ChatLayerModelDecision =
   | { readonly route: 'chat'; readonly answer: string }
@@ -713,56 +684,6 @@ const resolveChatLayerModelDecision = async (input: {
   return decision
 }
 
-const extractAwsRegion = (userText: string | undefined): string | undefined =>
-  userText?.match(AWS_REGION_PATTERN)?.[0]
-
-const extractAwsProfile = (userText: string | undefined): string | undefined =>
-  userText?.match(AWS_PROFILE_PATTERN)?.[1]
-
-const resolveAwsRequestOptions = async (
-  userText: string | undefined,
-): Promise<AwsRequestOptions> => {
-  const explicitRegion = extractAwsRegion(userText)
-  const envRegion = process.env.AWS_REGION?.trim() ||
-    process.env.AWS_DEFAULT_REGION?.trim()
-  const profile = extractAwsProfile(userText)
-
-  if (explicitRegion || envRegion) {
-    return {
-      region: explicitRegion ?? envRegion ?? DEFAULT_AWS_REGION,
-      profile,
-    }
-  }
-
-  const configuredRegion = await execFileAsync('aws', ['configure', 'get', 'region'], {
-    timeout: 3_000,
-    maxBuffer: 256 * 1024,
-  })
-    .then(({ stdout }) => stdout.trim())
-    .catch(() => '')
-
-  return {
-    region: configuredRegion || DEFAULT_AWS_REGION,
-    profile,
-  }
-}
-
-const resolveAwsS3RequestOptions = (
-  userText: string | undefined,
-): AwsS3RequestOptions => ({
-  profile: extractAwsProfile(userText),
-})
-
-const toRecordArray = (
-  value: unknown,
-  errorMessage: string,
-): ReadonlyArray<Record<string, unknown>> => {
-  if (!Array.isArray(value) || value.some((entry) => !entry || typeof entry !== 'object')) {
-    throw new Error(errorMessage)
-  }
-  return value as ReadonlyArray<Record<string, unknown>>
-}
-
 const formatInventoryRowsMarkdown = (input: {
   readonly rows: ReadonlyArray<Record<string, unknown>>
   readonly intro: string
@@ -771,83 +692,6 @@ const formatInventoryRowsMarkdown = (input: {
   if (input.rows.length === 0) return input.empty
   const table = recordsToMarkdownTable(input.rows)
   return table ? [input.intro, '', table].join('\n') : input.intro
-}
-
-/**
- * Simple EC2 inventory requests are deterministic read-only AWS CLI work.
- * Handling them in-process avoids routing a one-command lookup through the
- * full Receipt agent/factory continuation pipeline, which is optimized for
- * ambiguous investigations and code work rather than inventory tables.
- */
-const describeEc2Instances = async (
-  userText: string | undefined,
-): Promise<string> => {
-  const options = await resolveAwsRequestOptions(userText)
-  const args = [
-    ...(options.profile ? ['--profile', options.profile] : []),
-    'ec2',
-    'describe-instances',
-    '--region',
-    options.region,
-    '--query',
-    'Reservations[].Instances[].{InstanceId:InstanceId,Name:Tags[?Key==`Name`]|[0].Value,State:State.Name,InstanceType:InstanceType,AZ:Placement.AvailabilityZone,PrivateIp:PrivateIpAddress,PublicIp:PublicIpAddress,LaunchTime:LaunchTime}',
-    '--output',
-    'json',
-  ]
-  const { stdout } = await execFileAsync('aws', args, {
-    timeout: AWS_CLI_TIMEOUT_MS,
-    maxBuffer: AWS_CLI_MAX_BUFFER,
-  })
-  const rows = toRecordArray(
-    JSON.parse(stdout) as unknown,
-    'AWS CLI returned an unexpected EC2 payload',
-  )
-  const profileSuffix = options.profile
-    ? ` using profile **${options.profile}**`
-    : ''
-
-  return formatInventoryRowsMarkdown({
-    rows,
-    intro: `Here’s the EC2 instance list found in **${options.region}**${profileSuffix}. Total: **${rows.length}**`,
-    empty: `No EC2 instances found in **${options.region}**${profileSuffix}.`,
-  })
-}
-
-/**
- * S3 bucket listing is another simple read-only inventory request. Returning a
- * Markdown table here avoids exposing AWS CLI's ASCII table format, which the
- * chat renderer correctly treats as plain text rather than a rich table.
- */
-const listS3Buckets = async (
-  userText: string | undefined,
-): Promise<string> => {
-  const options = resolveAwsS3RequestOptions(userText)
-  const args = [
-    ...(options.profile ? ['--profile', options.profile] : []),
-    's3api',
-    'list-buckets',
-    '--query',
-    'Buckets[].{Name:Name,CreationDate:CreationDate}',
-    '--output',
-    'json',
-  ]
-  const { stdout } = await execFileAsync('aws', args, {
-    timeout: AWS_CLI_TIMEOUT_MS,
-    maxBuffer: AWS_CLI_MAX_BUFFER,
-  })
-  const rows = toRecordArray(
-    JSON.parse(stdout) as unknown,
-    'AWS CLI returned an unexpected S3 payload',
-  )
-  const profileSuffix = options.profile
-    ? ` using profile **${options.profile}**`
-    : ''
-
-  return formatInventoryRowsMarkdown({
-    rows,
-    intro: `Here’s the S3 bucket list${profileSuffix}. Total: **${rows.length}**`,
-    empty: `No S3 buckets found${profileSuffix}.`,
-  })
 }
 
 const clipMiddle = (value: string, maxChars: number): string => {
@@ -1004,6 +848,7 @@ const buildReceiptFactoryChatJobPayload = (input: {
   chatId: input.threadId,
   userId: input.userId,
   organizationId: input.organizationId,
+  receiptConnectGatewayUrl: resolveReceiptConnectGatewayUrl(),
   objectiveId: input.objectiveId,
   problem: buildReceiptProblem({
     userText: input.userText,
@@ -1681,32 +1526,6 @@ export class ReceiptChatService extends ServiceMap.Service<
                     return
                   }
 
-                  if (shouldUseAwsEc2InventoryFastPath(userText)) {
-                    writeProgress({
-                      text: 'Running AWS EC2 inventory directly.',
-                      tone: 'muted',
-                      status: 'running',
-                      updatedAt: Date.now(),
-                    })
-                    await runDirectReceiptBackedResponse(() =>
-                      describeEc2Instances(userText),
-                    )
-                    return
-                  }
-
-                  if (shouldUseAwsS3InventoryFastPath(userText)) {
-                    writeProgress({
-                      text: 'Running AWS S3 inventory directly.',
-                      tone: 'muted',
-                      status: 'running',
-                      updatedAt: Date.now(),
-                    })
-                    await runDirectReceiptBackedResponse(() =>
-                      listS3Buckets(userText),
-                    )
-                    return
-                  }
-
                   await recordChatTurnStartedOnce().catch(() => undefined)
                   factoryTurnStarted = true
 
@@ -1961,20 +1780,17 @@ export class ReceiptChatService extends ServiceMap.Service<
 export const __receiptChatInternals = {
   buildReceiptFactoryChatJobPayload,
   buildReceiptProblem,
-  describeEc2Instances,
   formatReceiptJobFailureResponse,
   formatReceiptObjectiveHeartbeat,
   formatReceiptProgressEvent,
   formatInventoryRowsMarkdown,
-  listS3Buckets,
   resolveReceiptFinalResponse,
   resolveReceiptFactoryProfileId,
   resolveReceiptFactoryChatMemoryScope,
+  resolveReceiptConnectGatewayUrl,
   receiptProgressTone,
   parseChatLayerModelDecision,
   shouldUseDirectModelMermaidPath,
-  shouldUseAwsEc2InventoryFastPath,
-  shouldUseAwsS3InventoryFastPath,
   summarizeReceiptFactoryObjectiveProgress,
   waitForReceiptJob,
   resolveReceiptServerUrl,

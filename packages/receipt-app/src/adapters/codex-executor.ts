@@ -294,12 +294,28 @@ const prepareReceiptCommandProxyShimDir = async (
   env: NodeJS.ProcessEnv,
   workspacePath: string,
 ): Promise<string | undefined> => {
-  if (env.RECEIPT_CONNECT_AUTO_SHIMS === "0") return undefined;
+  if (env.RECEIPT_CONNECT_AUTO_SHIMS === "0") {
+    console.warn("[receipt-connect] command proxy shims disabled");
+    return undefined;
+  }
   const serverUrl =
     env.RECEIPT_CONNECT_GATEWAY_URL
     ?? env.RECEIPT_PROXY_SERVER_URL;
   const userId = env.RECEIPT_CONNECT_USER_ID;
-  if (!userId?.trim()) return undefined;
+  if (!userId?.trim()) {
+    if (serverUrl?.trim() || env.RECEIPT_CONNECT_TOKEN?.trim()) {
+      console.warn("[receipt-connect] command proxy shims skipped: missing user id");
+    }
+    return undefined;
+  }
+  if (!serverUrl?.trim()) {
+    console.warn("[receipt-connect] command proxy shims skipped: missing gateway URL");
+    return undefined;
+  }
+  if (!env.RECEIPT_CONNECT_TOKEN?.trim()) {
+    console.warn("[receipt-connect] command proxy shims skipped: missing connect token");
+    return undefined;
+  }
   const manifest = await fetchReceiptConnectCapabilityManifest({
     serverUrl,
     token: env.RECEIPT_CONNECT_TOKEN,
@@ -313,7 +329,10 @@ const prepareReceiptCommandProxyShimDir = async (
       token: env.RECEIPT_CONNECT_TOKEN,
       userId,
     }).catch(() => []);
-  if (activeCapabilities.length === 0) return undefined;
+  if (activeCapabilities.length === 0) {
+    console.warn("[receipt-connect] command proxy shims skipped: no active capabilities");
+    return undefined;
+  }
 
   const shimDir = path.join(workspacePath, ".receipt", "command-proxy-shims");
   await writeReceiptProxyShims({
@@ -323,6 +342,7 @@ const prepareReceiptCommandProxyShimDir = async (
     token: env.RECEIPT_CONNECT_TOKEN,
     userId,
   });
+  console.warn(`[receipt-connect] command proxy shims active: ${activeCapabilities.join(", ")}`);
   return shimDir;
 };
 

@@ -15,40 +15,6 @@ describe('ReceiptChatService internals', () => {
     vi.unstubAllGlobals()
   })
 
-  it('detects simple EC2 inventory requests for the deterministic fast path', () => {
-    expect(
-      __receiptChatInternals.shouldUseAwsEc2InventoryFastPath(
-        'show me list of ec2',
-      ),
-    ).toBe(true)
-    expect(
-      __receiptChatInternals.shouldUseAwsEc2InventoryFastPath(
-        'describe instances in us-east-1',
-      ),
-    ).toBe(true)
-    expect(
-      __receiptChatInternals.shouldUseAwsEc2InventoryFastPath(
-        'what is ec2 and how does it work?',
-      ),
-    ).toBe(false)
-  })
-
-  it('detects simple S3 inventory requests for the deterministic fast path', () => {
-    expect(
-      __receiptChatInternals.shouldUseAwsS3InventoryFastPath(
-        'show me list of s3 in a table',
-      ),
-    ).toBe(true)
-    expect(
-      __receiptChatInternals.shouldUseAwsS3InventoryFastPath('list buckets'),
-    ).toBe(true)
-    expect(
-      __receiptChatInternals.shouldUseAwsS3InventoryFastPath(
-        'what is s3 used for?',
-      ),
-    ).toBe(false)
-  })
-
   it('parses model decisions for chat-layer responses', () => {
     expect(
       __receiptChatInternals.parseChatLayerModelDecision(
@@ -269,48 +235,57 @@ describe('ReceiptChatService internals', () => {
   })
 
   it('builds objective-bound Factory chat jobs with auto memory scope', () => {
-    const payload = __receiptChatInternals.buildReceiptFactoryChatJobPayload({
-      requestId: 'run-follow-up',
-      sessionStream: 'session-follow-up',
-      factoryProfileId: 'operator',
-      threadId: 'thread-follow-up',
-      userId: 'user-follow-up',
-      organizationId: 'org-follow-up',
-      objectiveId: 'objective-cost-audit',
-      userText: 'do all 3 from next step',
-      messages: [
-        {
-          id: 'user-1',
-          role: 'user',
-          parts: [{ type: 'text', text: 'tell me something hidden about AWS' }],
-        },
-        {
-          id: 'assistant-1',
-          role: 'assistant',
-          parts: [
-            {
-              type: 'text',
-              text: 'Next step: Cost leak check, security oddities, resilience gaps.',
-            },
-          ],
-        },
-      ],
-    })
+    const originalGatewayUrl = process.env.RECEIPT_CONNECT_GATEWAY_URL
+    process.env.RECEIPT_CONNECT_GATEWAY_URL = 'http://receipt-runtime.test/'
+    try {
+      const payload = __receiptChatInternals.buildReceiptFactoryChatJobPayload({
+        requestId: 'run-follow-up',
+        sessionStream: 'session-follow-up',
+        factoryProfileId: 'operator',
+        threadId: 'thread-follow-up',
+        userId: 'user-follow-up',
+        organizationId: 'org-follow-up',
+        objectiveId: 'objective-cost-audit',
+        userText: 'do all 3 from next step',
+        messages: [
+          {
+            id: 'user-1',
+            role: 'user',
+            parts: [
+              { type: 'text', text: 'tell me something hidden about AWS' },
+            ],
+          },
+          {
+            id: 'assistant-1',
+            role: 'assistant',
+            parts: [
+              {
+                type: 'text',
+                text: 'Next step: Cost leak check, security oddities, resilience gaps.',
+              },
+            ],
+          },
+        ],
+      })
 
-    expect(payload).toMatchObject({
-      jobId: 'run-follow-up',
-      lane: 'chat',
-      sessionKey: 'factory-chat:session-follow-up',
-      stream: 'session-follow-up',
-      profileId: 'operator',
-      chatId: 'thread-follow-up',
-      objectiveId: 'objective-cost-audit',
-      config: {
-        memoryScope: 'factory-chat:auto',
-      },
-    })
-    expect(payload.problem).toContain('Bound objective: objective-cost-audit')
-    expect(payload.problem).toContain('Next step: Cost leak check')
+      expect(payload).toMatchObject({
+        jobId: 'run-follow-up',
+        lane: 'chat',
+        sessionKey: 'factory-chat:session-follow-up',
+        stream: 'session-follow-up',
+        profileId: 'operator',
+        chatId: 'thread-follow-up',
+        objectiveId: 'objective-cost-audit',
+        config: {
+          memoryScope: 'factory-chat:auto',
+        },
+        receiptConnectGatewayUrl: 'http://receipt-runtime.test',
+      })
+      expect(payload.problem).toContain('Bound objective: objective-cost-audit')
+      expect(payload.problem).toContain('Next step: Cost leak check')
+    } finally {
+      restoreEnv('RECEIPT_CONNECT_GATEWAY_URL', originalGatewayUrl)
+    }
   })
 
   it('formats Factory handoff progress as user-safe status text', () => {

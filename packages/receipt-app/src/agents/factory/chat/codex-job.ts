@@ -5,12 +5,45 @@ import { CodexControlSignalError, type CodexExecutor, type CodexRunControl, type
 import type { FactoryService } from "../../../services/factory-service";
 import { factoryChatCodexArtifactPaths, readTextTail } from "../../../services/factory-codex-artifacts";
 import { buildEvidenceBundle, writeAlignmentMarkdown } from "../../../services/factory-evidence-bundle";
+import { issueReceiptConnectJwt, readReceiptConnectJwtSecret } from "../../../services/receipt-connect-auth-token";
 import { diffGitChangedSnapshots, gitChangedFileSnapshots, gitChangedFiles, asString, summarizeChildProgress } from "./input";
 
 const DIRECT_CODEX_MUTATION_MESSAGE = "Direct Codex probes are read-only. This work needs code changes; create or react a Factory objective instead.";
 
 const looksLikeReadOnlyMutationFailure = (message: string): boolean =>
   /\bread[- ]only\b|\bpermission denied\b|\bcannot write\b|\bwrite access\b|\bsandbox\b/i.test(message);
+
+const receiptConnectGatewayUrlFromPayload = (
+  payload: Record<string, unknown> | undefined,
+): string | undefined =>
+  asString(payload?.receiptConnectGatewayUrl)
+    ?? asString(process.env.RECEIPT_CONNECT_GATEWAY_URL)
+    ?? asString(process.env.RECEIPT_CONNECT_SERVER_URL)
+    ?? asString(process.env.RECEIPT_PROXY_SERVER_URL);
+
+const receiptConnectEnv = (input: {
+  readonly payload?: Record<string, unknown>;
+  readonly jobId: string;
+}): NodeJS.ProcessEnv => {
+  const userId = asString(input.payload?.userId);
+  if (!userId) return {};
+
+  const organizationId = asString(input.payload?.organizationId);
+  const gatewayUrl = receiptConnectGatewayUrlFromPayload(input.payload);
+  const env: NodeJS.ProcessEnv = {
+    RECEIPT_CONNECT_USER_ID: userId,
+  };
+
+  if (gatewayUrl) env.RECEIPT_CONNECT_GATEWAY_URL = gatewayUrl;
+  if (readReceiptConnectJwtSecret()) {
+    env.RECEIPT_CONNECT_TOKEN = issueReceiptConnectJwt({
+      userId,
+      organizationId,
+      sessionId: input.jobId,
+    });
+  }
+  return env;
+};
 
 const tail = (value: string | undefined, max = 400): string | undefined => {
   const text = value?.trim();
@@ -83,7 +116,6 @@ export const runFactoryCodexJob = async (input: {
   let renderedPrompt = input.prompt;
   let readOnly = input.payload?.readOnly === true || asString(input.payload?.mode) === "read_only_probe";
   let env: NodeJS.ProcessEnv | undefined;
-  const receiptConnectUserId = asString(input.payload?.userId);
   if (input.factoryService && input.payload) {
     const prepared = await input.factoryService.prepareDirectCodexProbePacket({
       jobId: input.jobId,
@@ -102,12 +134,13 @@ export const runFactoryCodexJob = async (input: {
   } else {
     await fs.rm(artifacts.resultPath, { force: true });
   }
-  if (receiptConnectUserId) {
-    env = {
-      ...(env ?? {}),
-      RECEIPT_CONNECT_USER_ID: receiptConnectUserId,
-    };
-  }
+  env = {
+    ...(env ?? {}),
+    ...receiptConnectEnv({
+      payload: input.payload,
+      jobId: input.jobId,
+    }),
+  };
 
   let progressStopped = false;
   let lastFingerprint = "";
