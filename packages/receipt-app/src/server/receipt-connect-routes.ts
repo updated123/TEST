@@ -7,7 +7,6 @@ import type {
   ReceiptConnectGateway,
 } from "../services/receipt-connect-command-proxy";
 import {
-  readReceiptConnectJwtSecret,
   verifyReceiptConnectJwt,
 } from "../services/receipt-connect-auth-token";
 
@@ -53,7 +52,6 @@ const authorizeReceiptConnectRequest = (req: Request): ReceiptConnectAuthorizati
     || req.headers.get("x-receipt-connect-token")?.trim()
     || url.searchParams.get("token")?.trim()
     || undefined;
-  const expected = process.env.RECEIPT_CONNECT_TOKEN?.trim();
   if (token) {
     const claims = verifyReceiptConnectJwt({ token });
     if (claims) {
@@ -63,11 +61,7 @@ const authorizeReceiptConnectRequest = (req: Request): ReceiptConnectAuthorizati
         organizationId: claims.org_id,
       };
     }
-    if (expected && token === expected) return { trusted: true };
-    return undefined;
   }
-
-  if (!expected && !readReceiptConnectJwtSecret()) return { trusted: true };
   return undefined;
 };
 

@@ -7,15 +7,29 @@ import {
   createReceiptConnectGateway,
   DEFAULT_RECEIPT_CONNECT_COMMANDS,
   detectReceiptConnectCapabilities,
+  resolveReceiptConnectEndpoint,
   writeReceiptProxyShims,
 } from "./receipt-connect-command-proxy";
 
 const tmpDirs: string[] = [];
+const originalConnectEnv = {
+  RECEIPT_CONNECT_PROD_URL: process.env.RECEIPT_CONNECT_PROD_URL,
+  RECEIPT_CONNECT_DEV_URL: process.env.RECEIPT_CONNECT_DEV_URL,
+  RECEIPT_CONNECT_LOCAL_SERVER_URL: process.env.RECEIPT_CONNECT_LOCAL_SERVER_URL,
+  RECEIPT_CONNECT_LOCAL_AUTH_URL: process.env.RECEIPT_CONNECT_LOCAL_AUTH_URL,
+};
 
 afterEach(async () => {
   await Promise.all(tmpDirs.splice(0).map((dir) =>
     fs.rm(dir, { recursive: true, force: true })
   ));
+  for (const [key, value] of Object.entries(originalConnectEnv)) {
+    if (value === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = value;
+    }
+  }
 });
 
 describe("Receipt Connect command proxy", () => {
@@ -87,6 +101,28 @@ describe("Receipt Connect command proxy", () => {
 
     expect(Object.keys(capabilities)).toEqual(["aws"]);
     expect(capabilities.aws?.path).toBe("/opt/homebrew/bin/aws");
+  });
+
+  it("resolves receipt connect target names from config", () => {
+    process.env.RECEIPT_CONNECT_PROD_URL = "https://receipt.example.com/";
+    process.env.RECEIPT_CONNECT_DEV_URL = "https://dev.receipt.example.com/";
+    process.env.RECEIPT_CONNECT_LOCAL_SERVER_URL = "http://127.0.0.1:8787/";
+    process.env.RECEIPT_CONNECT_LOCAL_AUTH_URL = "http://127.0.0.1:3000/";
+
+    expect(resolveReceiptConnectEndpoint()).toMatchObject({
+      name: "prod",
+      serverUrl: "https://receipt.example.com",
+      authUrl: "https://receipt.example.com",
+    });
+    expect(resolveReceiptConnectEndpoint({ target: "dev" })).toMatchObject({
+      name: "dev",
+      serverUrl: "https://dev.receipt.example.com",
+    });
+    expect(resolveReceiptConnectEndpoint({ target: "local" })).toMatchObject({
+      name: "local",
+      serverUrl: "http://127.0.0.1:8787",
+      authUrl: "http://127.0.0.1:3000",
+    });
   });
 
   it("writes executable shims for active capabilities", async () => {

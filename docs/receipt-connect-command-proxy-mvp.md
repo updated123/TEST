@@ -241,9 +241,21 @@ This list is intentionally narrow for the first hosted infra-agent path. Later, 
 Current MVP command surface:
 
 ```sh
-receipt connect --server-url https://receipt.example.com
+receipt connect
+receipt connect dev
+receipt connect local
 receipt proxy exec --capability aws -- sts get-caller-identity
 ```
+
+`receipt connect` defaults to the production hosted app. It resolves URLs from
+config instead of requiring users to paste raw URLs:
+
+- `receipt connect`: production, from `RECEIPT_CONNECT_PROD_URL` or `RECEIPT_CONNECT_URL`.
+- `receipt connect dev`: hosted development/staging, from `RECEIPT_CONNECT_DEV_URL`.
+- `receipt connect local`: local runtime, defaulting to `http://127.0.0.1:8787` for the gateway and `BETTER_AUTH_URL` or `http://127.0.0.1:3000` for browser auth.
+
+`--server-url` and `--auth-url` remain escape hatches for self-hosted or smoke-test
+setups, but they are not the normal user-facing path.
 
 Normal `receipt connect` auth is Better Auth backed:
 
@@ -252,7 +264,10 @@ Normal `receipt connect` auth is Better Auth backed:
 3. The app redirects back to the local CLI callback with a short-lived Receipt Connect JWT.
 4. The gateway validates the JWT and derives `userId` from the token `sub` claim.
 
-The CLI must not be trusted to choose its own hosted `userId`. `--user-id` and `RECEIPT_CONNECT_TOKEN` are only for local/internal smoke tests and trusted worker calls.
+The CLI must not be trusted to choose its own hosted `userId`. The normal path
+does not accept a static shared connect token. `RECEIPT_CONNECT_TOKEN`, where it
+appears in worker/shim env, is a transport slot for a short-lived app-issued
+Receipt Connect JWT.
 
 The server exposes:
 

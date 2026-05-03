@@ -12,20 +12,13 @@ const createTestApp = () => {
   return { app, gateway };
 };
 
-const originalReceiptConnectToken = process.env.RECEIPT_CONNECT_TOKEN;
 const originalReceiptConnectJwtSecret = process.env.RECEIPT_CONNECT_JWT_SECRET;
 
 beforeEach(() => {
-  delete process.env.RECEIPT_CONNECT_TOKEN;
   delete process.env.RECEIPT_CONNECT_JWT_SECRET;
 });
 
 afterEach(() => {
-  if (originalReceiptConnectToken === undefined) {
-    delete process.env.RECEIPT_CONNECT_TOKEN;
-  } else {
-    process.env.RECEIPT_CONNECT_TOKEN = originalReceiptConnectToken;
-  }
   if (originalReceiptConnectJwtSecret === undefined) {
     delete process.env.RECEIPT_CONNECT_JWT_SECRET;
   } else {
@@ -34,8 +27,21 @@ afterEach(() => {
 });
 
 describe("Receipt Connect routes", () => {
+  it("rejects unauthenticated gateway reads", async () => {
+    const { app } = createTestApp();
+
+    const response = await app.request("/connect/capabilities?userId=user-1");
+
+    expect(response.status).toBe(401);
+  });
+
   it("requires user scope before exposing active capabilities", async () => {
     const { app, gateway } = createTestApp();
+    process.env.RECEIPT_CONNECT_JWT_SECRET = "route-secret";
+    const token = issueReceiptConnectJwt({
+      userId: "user-1",
+      secret: "route-secret",
+    });
     gateway.register({
       sessionId: "session-user-1",
       userId: "user-1",
@@ -45,10 +51,9 @@ describe("Receipt Connect routes", () => {
       socket: { send: () => undefined },
     });
 
-    const missingUser = await app.request("/connect/capabilities");
-    expect(missingUser.status).toBe(400);
-
-    const response = await app.request("/connect/capabilities?userId=user-1");
+    const response = await app.request("/connect/capabilities", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
       ok: true,
@@ -68,10 +73,10 @@ describe("Receipt Connect routes", () => {
       }),
     });
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(401);
     await expect(response.json()).resolves.toMatchObject({
       ok: false,
-      error: "userId is required",
+      error: "unauthorized",
     });
   });
 

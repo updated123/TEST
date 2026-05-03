@@ -24,6 +24,7 @@ import {
   connectReceiptCommandProxy,
   detectReceiptConnectCapabilities,
   executeReceiptProxyCommand,
+  resolveReceiptConnectEndpoint,
 } from "../services/receipt-connect-command-proxy";
 import { loginReceiptConnectCli } from "../services/receipt-connect-cli-login";
 import { readSessionHistory, searchSessionHistory } from "../services/session-history";
@@ -483,20 +484,19 @@ const stringFlagValues = (flags: Flags, key: string): ReadonlyArray<string> => {
   return typeof value === "string" ? [value] : [];
 };
 
-const commandConnect = async (flags: Flags): Promise<void> => {
-  let token = asString(flags, "token") ?? process.env.RECEIPT_CONNECT_TOKEN?.trim();
-  let userId = asString(flags, "user-id");
-  if (!token && !userId) {
-    const login = await loginReceiptConnectCli({
-      serverUrl: asString(flags, "server-url"),
-      authUrl: asString(flags, "auth-url"),
-      onStatus: (message) => {
-        console.error(message);
-      },
-    });
-    token = login.token;
-    userId = login.userId;
-  }
+const commandConnect = async (args: ReadonlyArray<string>, flags: Flags): Promise<void> => {
+  const endpoint = resolveReceiptConnectEndpoint({
+    target: args[0],
+    serverUrl: asString(flags, "server-url"),
+    authUrl: asString(flags, "auth-url"),
+  });
+  const login = await loginReceiptConnectCli({
+    serverUrl: endpoint.serverUrl,
+    authUrl: endpoint.authUrl,
+    onStatus: (message) => {
+      console.error(message);
+    },
+  });
   const explicitCapabilities = [
     ...stringFlagValues(flags, "capability"),
     ...stringFlagValues(flags, "capabilities").flatMap((value) => value.split(",")),
@@ -507,9 +507,9 @@ const commandConnect = async (flags: Flags): Promise<void> => {
     ? await detectReceiptConnectCapabilities({ commands: explicitCapabilities })
     : await detectReceiptConnectCapabilities();
   await connectReceiptCommandProxy({
-    serverUrl: asString(flags, "server-url"),
-    token,
-    userId,
+    serverUrl: endpoint.serverUrl,
+    token: login.token,
+    userId: login.userId,
     sessionId: asString(flags, "session-id"),
     capabilities,
     onStatus: (message) => {
@@ -849,7 +849,7 @@ export const runCliCommand = async (parsed: ParsedArgs): Promise<void> => {
       return;
     }
     case "connect":
-      await commandConnect(parsed.flags);
+      await commandConnect(parsed.args, parsed.flags);
       return;
     case "proxy":
       await commandProxy(parsed.args, parsed.flags);

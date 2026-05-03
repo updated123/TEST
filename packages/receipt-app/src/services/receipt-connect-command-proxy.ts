@@ -84,6 +84,14 @@ export const DEFAULT_RECEIPT_CONNECT_COMMANDS = [
   "gcloud",
 ] as const;
 
+export type ReceiptConnectTargetName = "prod" | "dev" | "local";
+
+export type ReceiptConnectEndpoint = {
+  readonly name: ReceiptConnectTargetName | "custom";
+  readonly serverUrl: string;
+  readonly authUrl: string;
+};
+
 const normalizeCommandName = (value: string | undefined): string | undefined => {
   const normalized = value?.trim();
   if (!normalized || !/^[a-zA-Z0-9._+-]+$/.test(normalized)) return undefined;
@@ -112,19 +120,113 @@ const asStringArray = (value: unknown): ReadonlyArray<string> | undefined =>
 const commandRequestId = (): string =>
   `cmd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
+const envString = (...keys: ReadonlyArray<string>): string | undefined => {
+  for (const key of keys) {
+    const value = process.env[key]?.trim();
+    if (value) return value;
+  }
+  return undefined;
+};
+
+const normalizeUrl = (url: string): string => url.trim().replace(/\/+$/, "");
+
+const looksLikeUrl = (value: string): boolean => {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+export const normalizeReceiptConnectTargetName = (
+  value: string | undefined,
+): ReceiptConnectTargetName | undefined => {
+  const normalized = value?.trim().toLowerCase();
+  if (!normalized) return undefined;
+  if (normalized === "prod" || normalized === "production") return "prod";
+  if (normalized === "dev" || normalized === "development" || normalized === "staging") return "dev";
+  if (normalized === "local" || normalized === "localhost") return "local";
+  return undefined;
+};
+
+export const resolveReceiptConnectEndpoint = (input: {
+  readonly target?: string;
+  readonly serverUrl?: string;
+  readonly authUrl?: string;
+} = {}): ReceiptConnectEndpoint => {
+  const rawTarget = input.target?.trim();
+  const target = normalizeReceiptConnectTargetName(rawTarget) ?? "prod";
+  if (rawTarget && !normalizeReceiptConnectTargetName(rawTarget) && !looksLikeUrl(rawTarget)) {
+    throw new Error("receipt connect target must be prod, dev, local, or an http(s) URL");
+  }
+
+  const explicitServerUrl = input.serverUrl?.trim() || (rawTarget && looksLikeUrl(rawTarget) ? rawTarget : undefined);
+  if (explicitServerUrl) {
+    const serverUrl = normalizeUrl(explicitServerUrl);
+    return {
+      name: "custom",
+      serverUrl,
+      authUrl: normalizeUrl(input.authUrl?.trim() || serverUrl),
+    };
+  }
+
+  if (target === "local") {
+    const serverUrl = normalizeUrl(
+      envString("RECEIPT_CONNECT_LOCAL_SERVER_URL", "RECEIPT_PROXY_SERVER_URL", "RECEIPT_SERVER_URL")
+        || `http://127.0.0.1:${process.env.RECEIPT_PORT?.trim() || process.env.PORT?.trim() || "8787"}`,
+    );
+    const authUrl = normalizeUrl(
+      input.authUrl?.trim()
+        || envString("RECEIPT_CONNECT_LOCAL_AUTH_URL", "RECEIPT_AUTH_URL", "BETTER_AUTH_URL", "VITE_BETTER_AUTH_URL")
+        || `http://127.0.0.1:${process.env.WEB_PORT?.trim() || "3000"}`,
+    );
+    return { name: "local", serverUrl, authUrl };
+  }
+
+  const prefix = target === "dev" ? "DEV" : "PROD";
+  const serverUrl = input.authUrl?.trim()
+    ? envString(`RECEIPT_CONNECT_${prefix}_SERVER_URL`, `RECEIPT_CONNECT_${prefix}_URL`)
+    : envString(
+      `RECEIPT_CONNECT_${prefix}_SERVER_URL`,
+      `RECEIPT_CONNECT_${prefix}_URL`,
+      target === "prod" ? "RECEIPT_CONNECT_URL" : "RECEIPT_CONNECT_DEV_URL",
+      target === "prod" ? "RECEIPT_APP_URL" : "RECEIPT_DEV_APP_URL",
+      ...(target === "dev" ? ["RECEIPT_SERVER_URL"] : []),
+    );
+  if (!serverUrl) {
+    throw new Error(
+      target === "prod"
+        ? "receipt connect prod URL is not configured. Set RECEIPT_CONNECT_PROD_URL or RECEIPT_CONNECT_URL."
+        : "receipt connect dev URL is not configured. Set RECEIPT_CONNECT_DEV_URL.",
+    );
+  }
+  return {
+    name: target,
+    serverUrl: normalizeUrl(serverUrl),
+    authUrl: normalizeUrl(input.authUrl?.trim() || envString(
+      `RECEIPT_CONNECT_${prefix}_AUTH_URL`,
+      `RECEIPT_CONNECT_${prefix}_URL`,
+      target === "prod" ? "RECEIPT_CONNECT_URL" : "RECEIPT_CONNECT_DEV_URL",
+      target === "prod" ? "RECEIPT_APP_URL" : "RECEIPT_DEV_APP_URL",
+      ...(target === "dev" ? ["RECEIPT_SERVER_URL"] : []),
+    ) || serverUrl),
+  };
+};
+
 export const normalizeReceiptConnectServerUrl = (serverUrl: string | undefined): string => {
   const raw =
     serverUrl?.trim()
     || process.env.RECEIPT_PROXY_SERVER_URL?.trim()
     || process.env.RECEIPT_SERVER_URL?.trim()
     || `http://127.0.0.1:${process.env.PORT ?? "8787"}`;
-  return raw.replace(/\/+$/, "");
+  return normalizeUrl(raw);
 };
 
 export const receiptConnectTokenHeaders = (
   token: string | undefined,
 ): Record<string, string> => {
-  const normalized = token?.trim() || process.env.RECEIPT_CONNECT_TOKEN?.trim();
+  const normalized = token?.trim();
   return normalized ? { Authorization: `Bearer ${normalized}` } : {};
 };
 
@@ -407,7 +509,7 @@ export const connectReceiptCommandProxy = async (input: {
   wsUrl.searchParams.set("userId", userId);
   wsUrl.searchParams.set("sessionId", sessionId);
   wsUrl.searchParams.set("capabilities", JSON.stringify(capabilities));
-  const token = input.token?.trim() || process.env.RECEIPT_CONNECT_TOKEN?.trim();
+  const token = input.token?.trim();
   if (token) wsUrl.searchParams.set("token", token);
 
   await new Promise<void>((resolve, reject) => {
