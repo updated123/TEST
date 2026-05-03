@@ -545,7 +545,7 @@ const commandConnect = async (args: ReadonlyArray<string>, flags: Flags): Promis
     serverUrl: endpoint.serverUrl,
     authUrl: endpoint.authUrl,
     onStatus: (message) => {
-      console.error(message);
+      console.log(message);
     },
   });
   const requested = requestedReceiptConnectCommands(flags);
@@ -554,7 +554,7 @@ const commandConnect = async (args: ReadonlyArray<string>, flags: Flags): Promis
   if (capabilityNames.length === 0) {
     throw new Error("no supported local CLI capabilities were found; run `receipt connect setup` to inspect local CLI detection");
   }
-  console.error(`receipt connect capabilities: ${capabilityNames.join(", ")}`);
+  console.log(`receipt connect capabilities: ${capabilityNames.join(", ")}`);
   await connectReceiptCommandProxy({
     serverUrl: endpoint.serverUrl,
     token: login.token,
@@ -563,7 +563,7 @@ const commandConnect = async (args: ReadonlyArray<string>, flags: Flags): Promis
     sessionId: asString(flags, "session-id"),
     capabilities,
     onStatus: (message) => {
-      console.error(message);
+      console.log(message);
     },
   });
 };

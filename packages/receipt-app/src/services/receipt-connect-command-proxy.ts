@@ -689,7 +689,7 @@ export const connectReceiptCommandProxy = async (input: {
     ws.addEventListener("open", () => {
       opened = true;
       input.onStatus?.(
-        `receipt connect active: ${capabilityNames.join(", ")} (${serverUrl})`,
+        `receipt connect active: ${capabilityNames.join(", ")}`,
       );
     });
     ws.addEventListener("message", (event) => {
