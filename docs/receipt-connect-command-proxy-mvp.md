@@ -241,9 +241,18 @@ This list is intentionally narrow for the first hosted infra-agent path. Later, 
 Current MVP command surface:
 
 ```sh
-receipt connect --server-url https://receipt.example.com --user-id <user-id>
+receipt connect --server-url https://receipt.example.com
 receipt proxy exec --capability aws -- sts get-caller-identity
 ```
+
+Normal `receipt connect` auth is Better Auth backed:
+
+1. The CLI opens `/api/receipt-connect/cli-login` in the user's browser.
+2. The app validates the Better Auth session cookie.
+3. The app redirects back to the local CLI callback with a short-lived Receipt Connect JWT.
+4. The gateway validates the JWT and derives `userId` from the token `sub` claim.
+
+The CLI must not be trusted to choose its own hosted `userId`. `--user-id` and `RECEIPT_CONNECT_TOKEN` are only for local/internal smoke tests and trusted worker calls.
 
 The server exposes:
 

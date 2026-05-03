@@ -274,6 +274,8 @@ describe('ReceiptChatService internals', () => {
       sessionStream: 'session-follow-up',
       factoryProfileId: 'operator',
       threadId: 'thread-follow-up',
+      userId: 'user-follow-up',
+      organizationId: 'org-follow-up',
       objectiveId: 'objective-cost-audit',
       userText: 'do all 3 from next step',
       messages: [

@@ -6,6 +6,10 @@ import type {
   ReceiptConnectCapabilityStatus,
   ReceiptConnectGateway,
 } from "../services/receipt-connect-command-proxy";
+import {
+  readReceiptConnectJwtSecret,
+  verifyReceiptConnectJwt,
+} from "../services/receipt-connect-auth-token";
 
 class BadReceiptConnectJsonError extends Error {
   constructor(message: string) {
@@ -29,14 +33,42 @@ const readRecordBody = async (req: Request): Promise<Record<string, unknown>> =>
   return parsed as Record<string, unknown>;
 };
 
-const isAuthorized = (req: Request): boolean => {
-  const expected = process.env.RECEIPT_CONNECT_TOKEN?.trim();
-  if (!expected) return true;
-  const authorization = req.headers.get("authorization")?.trim();
-  if (authorization === `Bearer ${expected}`) return true;
-  if (req.headers.get("x-receipt-connect-token")?.trim() === expected) return true;
+type ReceiptConnectAuthorization = {
+  readonly trusted: boolean;
+  readonly userId?: string;
+  readonly organizationId?: string;
+};
+
+const bearerTokenFromAuthorization = (authorization: string | null): string | undefined => {
+  const trimmed = authorization?.trim();
+  if (!trimmed) return undefined;
+  const match = /^Bearer\s+(.+)$/i.exec(trimmed);
+  return match?.[1]?.trim();
+};
+
+const authorizeReceiptConnectRequest = (req: Request): ReceiptConnectAuthorization | undefined => {
   const url = new URL(req.url);
-  return url.searchParams.get("token") === expected;
+  const token =
+    bearerTokenFromAuthorization(req.headers.get("authorization"))
+    || req.headers.get("x-receipt-connect-token")?.trim()
+    || url.searchParams.get("token")?.trim()
+    || undefined;
+  const expected = process.env.RECEIPT_CONNECT_TOKEN?.trim();
+  if (token) {
+    const claims = verifyReceiptConnectJwt({ token });
+    if (claims) {
+      return {
+        trusted: false,
+        userId: claims.sub,
+        organizationId: claims.org_id,
+      };
+    }
+    if (expected && token === expected) return { trusted: true };
+    return undefined;
+  }
+
+  if (!expected && !readReceiptConnectJwtSecret()) return { trusted: true };
+  return undefined;
 };
 
 const parseCapabilities = (
@@ -73,14 +105,15 @@ export const registerReceiptConnectRoutes = (input: {
   app.get(
     "/connect/ws",
     upgradeWebSocket(async (c) => {
-      if (!isAuthorized(c.req.raw)) {
+      const authorization = authorizeReceiptConnectRequest(c.req.raw);
+      if (!authorization) {
         return {
           onOpen(_event, ws) {
             ws.close(1008, "unauthorized");
           },
         };
       }
-      const userId = c.req.query("userId")?.trim();
+      const userId = authorization.userId ?? c.req.query("userId")?.trim();
       if (!userId) {
         return {
           onOpen(_event, ws) {
@@ -120,10 +153,11 @@ export const registerReceiptConnectRoutes = (input: {
   );
 
   app.get("/connect/capabilities", async (c) => {
-    if (!isAuthorized(c.req.raw)) {
+    const authorization = authorizeReceiptConnectRequest(c.req.raw);
+    if (!authorization) {
       return json(401, { ok: false, error: "unauthorized" });
     }
-    const userId = c.req.query("userId")?.trim();
+    const userId = authorization.userId ?? c.req.query("userId")?.trim();
     if (!userId) {
       return json(400, { ok: false, error: "userId is required" });
     }
@@ -135,7 +169,8 @@ export const registerReceiptConnectRoutes = (input: {
   });
 
   app.post("/connect/commands", async (c) => {
-    if (!isAuthorized(c.req.raw)) {
+    const authorization = authorizeReceiptConnectRequest(c.req.raw);
+    if (!authorization) {
       return json(401, { ok: false, error: "unauthorized" });
     }
     let body: Record<string, unknown>;
@@ -147,7 +182,8 @@ export const registerReceiptConnectRoutes = (input: {
       }
       throw error;
     }
-    const userId = typeof body.userId === "string" ? body.userId.trim() : "";
+    const userId = authorization.userId
+      ?? (typeof body.userId === "string" ? body.userId.trim() : "");
     if (!userId) {
       return json(400, { ok: false, error: "userId is required" });
     }

@@ -25,6 +25,7 @@ import {
   detectReceiptConnectCapabilities,
   executeReceiptProxyCommand,
 } from "../services/receipt-connect-command-proxy";
+import { loginReceiptConnectCli } from "../services/receipt-connect-cli-login";
 import { readSessionHistory, searchSessionHistory } from "../services/session-history";
 import {
   asIntegerFlag,
@@ -483,6 +484,19 @@ const stringFlagValues = (flags: Flags, key: string): ReadonlyArray<string> => {
 };
 
 const commandConnect = async (flags: Flags): Promise<void> => {
+  let token = asString(flags, "token") ?? process.env.RECEIPT_CONNECT_TOKEN?.trim();
+  let userId = asString(flags, "user-id");
+  if (!token && !userId) {
+    const login = await loginReceiptConnectCli({
+      serverUrl: asString(flags, "server-url"),
+      authUrl: asString(flags, "auth-url"),
+      onStatus: (message) => {
+        console.error(message);
+      },
+    });
+    token = login.token;
+    userId = login.userId;
+  }
   const explicitCapabilities = [
     ...stringFlagValues(flags, "capability"),
     ...stringFlagValues(flags, "capabilities").flatMap((value) => value.split(",")),
@@ -494,7 +508,8 @@ const commandConnect = async (flags: Flags): Promise<void> => {
     : await detectReceiptConnectCapabilities();
   await connectReceiptCommandProxy({
     serverUrl: asString(flags, "server-url"),
-    userId: asString(flags, "user-id"),
+    token,
+    userId,
     sessionId: asString(flags, "session-id"),
     capabilities,
     onStatus: (message) => {
@@ -513,6 +528,7 @@ const commandProxy = async (
   if (!capability) throw new Error("proxy exec requires --capability");
   const result = await executeReceiptProxyCommand({
     serverUrl: asString(flags, "server-url"),
+    token: asString(flags, "token"),
     userId: asString(flags, "user-id"),
     capability,
     argv: args.slice(1),

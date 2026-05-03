@@ -27,6 +27,7 @@ import { Route as AuthAcceptInvitationIdRouteRouteImport } from './routes/auth/a
 import { Route as ApiZeroTokenRouteRouteImport } from './routes/api/zero/token/route'
 import { Route as ApiZeroQueryRouteRouteImport } from './routes/api/zero/query/route'
 import { Route as ApiZeroMutateRouteRouteImport } from './routes/api/zero/mutate/route'
+import { Route as ApiReceiptConnectCliLoginRouteRouteImport } from './routes/api/receipt-connect/cli-login/route'
 import { Route as ApiOrgModelPolicyRouteRouteImport } from './routes/api/org/model-policy/route'
 import { Route as ApiFilesUploadRouteRouteImport } from './routes/api/files/upload/route'
 import { Route as ApiFilesObjectRouteRouteImport } from './routes/api/files/object/route'
@@ -146,6 +147,12 @@ const ApiZeroMutateRouteRoute = ApiZeroMutateRouteRouteImport.update({
   path: '/api/zero/mutate',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiReceiptConnectCliLoginRouteRoute =
+  ApiReceiptConnectCliLoginRouteRouteImport.update({
+    id: '/api/receipt-connect/cli-login',
+    path: '/api/receipt-connect/cli-login',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiOrgModelPolicyRouteRoute = ApiOrgModelPolicyRouteRouteImport.update({
   id: '/api/org/model-policy',
   path: '/api/org/model-policy',
@@ -326,6 +333,7 @@ export interface FileRoutesByFullPath {
   '/api/files/object': typeof ApiFilesObjectRouteRoute
   '/api/files/upload': typeof ApiFilesUploadRouteRoute
   '/api/org/model-policy': typeof ApiOrgModelPolicyRouteRoute
+  '/api/receipt-connect/cli-login': typeof ApiReceiptConnectCliLoginRouteRoute
   '/api/zero/mutate': typeof ApiZeroMutateRouteRoute
   '/api/zero/query': typeof ApiZeroQueryRouteRoute
   '/api/zero/token': typeof ApiZeroTokenRouteRoute
@@ -370,6 +378,7 @@ export interface FileRoutesByTo {
   '/api/files/object': typeof ApiFilesObjectRouteRoute
   '/api/files/upload': typeof ApiFilesUploadRouteRoute
   '/api/org/model-policy': typeof ApiOrgModelPolicyRouteRoute
+  '/api/receipt-connect/cli-login': typeof ApiReceiptConnectCliLoginRouteRoute
   '/api/zero/mutate': typeof ApiZeroMutateRouteRoute
   '/api/zero/query': typeof ApiZeroQueryRouteRoute
   '/api/zero/token': typeof ApiZeroTokenRouteRoute
@@ -417,6 +426,7 @@ export interface FileRoutesById {
   '/api/files/object': typeof ApiFilesObjectRouteRoute
   '/api/files/upload': typeof ApiFilesUploadRouteRoute
   '/api/org/model-policy': typeof ApiOrgModelPolicyRouteRoute
+  '/api/receipt-connect/cli-login': typeof ApiReceiptConnectCliLoginRouteRoute
   '/api/zero/mutate': typeof ApiZeroMutateRouteRoute
   '/api/zero/query': typeof ApiZeroQueryRouteRoute
   '/api/zero/token': typeof ApiZeroTokenRouteRoute
@@ -466,6 +476,7 @@ export interface FileRouteTypes {
     | '/api/files/object'
     | '/api/files/upload'
     | '/api/org/model-policy'
+    | '/api/receipt-connect/cli-login'
     | '/api/zero/mutate'
     | '/api/zero/query'
     | '/api/zero/token'
@@ -510,6 +521,7 @@ export interface FileRouteTypes {
     | '/api/files/object'
     | '/api/files/upload'
     | '/api/org/model-policy'
+    | '/api/receipt-connect/cli-login'
     | '/api/zero/mutate'
     | '/api/zero/query'
     | '/api/zero/token'
@@ -556,6 +568,7 @@ export interface FileRouteTypes {
     | '/api/files/object'
     | '/api/files/upload'
     | '/api/org/model-policy'
+    | '/api/receipt-connect/cli-login'
     | '/api/zero/mutate'
     | '/api/zero/query'
     | '/api/zero/token'
@@ -600,6 +613,7 @@ export interface RootRouteChildren {
   ApiFilesObjectRouteRoute: typeof ApiFilesObjectRouteRoute
   ApiFilesUploadRouteRoute: typeof ApiFilesUploadRouteRoute
   ApiOrgModelPolicyRouteRoute: typeof ApiOrgModelPolicyRouteRoute
+  ApiReceiptConnectCliLoginRouteRoute: typeof ApiReceiptConnectCliLoginRouteRoute
   ApiZeroMutateRouteRoute: typeof ApiZeroMutateRouteRoute
   ApiZeroQueryRouteRoute: typeof ApiZeroQueryRouteRoute
   ApiZeroTokenRouteRoute: typeof ApiZeroTokenRouteRoute
@@ -732,6 +746,13 @@ declare module '@tanstack/react-router' {
       path: '/api/zero/mutate'
       fullPath: '/api/zero/mutate'
       preLoaderRoute: typeof ApiZeroMutateRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/receipt-connect/cli-login': {
+      id: '/api/receipt-connect/cli-login'
+      path: '/api/receipt-connect/cli-login'
+      fullPath: '/api/receipt-connect/cli-login'
+      preLoaderRoute: typeof ApiReceiptConnectCliLoginRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/org/model-policy': {
@@ -1108,6 +1129,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiFilesObjectRouteRoute: ApiFilesObjectRouteRoute,
   ApiFilesUploadRouteRoute: ApiFilesUploadRouteRoute,
   ApiOrgModelPolicyRouteRoute: ApiOrgModelPolicyRouteRoute,
+  ApiReceiptConnectCliLoginRouteRoute: ApiReceiptConnectCliLoginRouteRoute,
   ApiZeroMutateRouteRoute: ApiZeroMutateRouteRoute,
   ApiZeroQueryRouteRoute: ApiZeroQueryRouteRoute,
   ApiZeroTokenRouteRoute: ApiZeroTokenRouteRoute,

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { Hono } from "hono";
 
+import { issueReceiptConnectJwt } from "../services/receipt-connect-auth-token";
 import { createReceiptConnectGateway } from "../services/receipt-connect-command-proxy";
 import { registerReceiptConnectRoutes } from "./receipt-connect-routes";
 
@@ -10,6 +11,27 @@ const createTestApp = () => {
   registerReceiptConnectRoutes({ app, gateway });
   return { app, gateway };
 };
+
+const originalReceiptConnectToken = process.env.RECEIPT_CONNECT_TOKEN;
+const originalReceiptConnectJwtSecret = process.env.RECEIPT_CONNECT_JWT_SECRET;
+
+beforeEach(() => {
+  delete process.env.RECEIPT_CONNECT_TOKEN;
+  delete process.env.RECEIPT_CONNECT_JWT_SECRET;
+});
+
+afterEach(() => {
+  if (originalReceiptConnectToken === undefined) {
+    delete process.env.RECEIPT_CONNECT_TOKEN;
+  } else {
+    process.env.RECEIPT_CONNECT_TOKEN = originalReceiptConnectToken;
+  }
+  if (originalReceiptConnectJwtSecret === undefined) {
+    delete process.env.RECEIPT_CONNECT_JWT_SECRET;
+  } else {
+    process.env.RECEIPT_CONNECT_JWT_SECRET = originalReceiptConnectJwtSecret;
+  }
+});
 
 describe("Receipt Connect routes", () => {
   it("requires user scope before exposing active capabilities", async () => {
@@ -50,6 +72,54 @@ describe("Receipt Connect routes", () => {
     await expect(response.json()).resolves.toMatchObject({
       ok: false,
       error: "userId is required",
+    });
+  });
+
+  it("derives command scope from a signed Receipt Connect JWT", async () => {
+    const { app, gateway } = createTestApp();
+    const token = issueReceiptConnectJwt({
+      userId: "jwt-user",
+      secret: "route-secret",
+    });
+    gateway.register({
+      sessionId: "session-jwt-user",
+      userId: "jwt-user",
+      capabilities: {
+        aws: { command: "aws", path: "/usr/local/bin/aws" },
+      },
+      socket: {
+        send: (data) => {
+          const request = JSON.parse(data) as { readonly requestId: string };
+          gateway.handleClientMessage("session-jwt-user", JSON.stringify({
+            type: "command.result",
+            requestId: request.requestId,
+            exitCode: 0,
+            stdout: "jwt-ok",
+            stderr: "",
+          }));
+        },
+      },
+    });
+
+    process.env.RECEIPT_CONNECT_JWT_SECRET = "route-secret";
+    const response = await app.request("/connect/commands", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        userId: "other-user",
+        capability: "aws",
+        argv: ["sts", "get-caller-identity"],
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      ok: true,
+      sessionId: "session-jwt-user",
+      stdout: "jwt-ok",
     });
   });
 });
