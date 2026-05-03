@@ -34,6 +34,7 @@ import {
   recordsToMarkdownTable,
 } from '@/lib/backend/receipt/chat-formatting'
 import { readOrgProviderApiKey } from '@/lib/backend/byok/infra/provider-key-store'
+import { writeReceiptOpenAiApiKey } from '../../../../../../../packages/receipt-app/src/services/receipt-openai-env.ts'
 import {
   factoryChatSessionStream,
 } from '../../../../../../../packages/receipt-app/src/services/factory-chat-profiles.ts'
@@ -57,7 +58,6 @@ const RECEIPT_INVESTIGATION_PATTERN =
 const RECEIPT_CONTEXT_MESSAGE_LIMIT = 8
 const RECEIPT_CONTEXT_MESSAGE_MAX_CHARS = 2_000
 const RECEIPT_CONTEXT_TOTAL_MAX_CHARS = 8_000
-const RECEIPT_OPENAI_KEY_SECRET_TTL_MS = 4 * 60 * 60_000
 
 const resolveReceiptFactoryProfileId = (): string =>
   process.env.RECEIPT_APP_CHAT_PROFILE_ID?.trim()
@@ -612,36 +612,6 @@ const resolveReceiptConnectGatewayUrl = (): string =>
     || resolveReceiptServerUrl()
   ).replace(/\/+$/, '')
 
-const receiptInternalAuthHeaders = (): Record<string, string> => {
-  const token = process.env.RECEIPT_INTERNAL_API_TOKEN?.trim()
-  return token ? { 'x-receipt-internal-token': token } : {}
-}
-
-const publishReceiptEphemeralSecret = async (input: {
-  readonly serverUrl: string
-  readonly id: string
-  readonly value: string
-  readonly ttlMs: number
-  readonly abortSignal?: AbortSignal
-}): Promise<void> => {
-  await fetchJson<{ readonly ok: boolean }>({
-    url: `${input.serverUrl}/internal/ephemeral-secrets`,
-    init: {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...receiptInternalAuthHeaders(),
-      },
-      body: JSON.stringify({
-        id: input.id,
-        value: input.value,
-        ttlMs: input.ttlMs,
-      }),
-      signal: input.abortSignal,
-    },
-  })
-}
-
 const resolveReceiptOpenAiApiKey = async (input: {
   readonly organizationId?: string
   readonly providerApiKeyOverride?: ProviderApiKeyOverride
@@ -655,6 +625,22 @@ const resolveReceiptOpenAiApiKey = async (input: {
     organizationId,
     providerId: 'openai',
   }).catch(() => undefined)
+}
+
+const syncReceiptOpenAiEnv = async (input: {
+  readonly receiptDataDir: string
+  readonly organizationId?: string
+  readonly providerApiKeyOverride?: ProviderApiKeyOverride
+}): Promise<void> => {
+  const apiKey = await resolveReceiptOpenAiApiKey({
+    organizationId: input.organizationId,
+    providerApiKeyOverride: input.providerApiKeyOverride,
+  })
+  if (!apiKey) return
+  await writeReceiptOpenAiApiKey({
+    dataDir: input.receiptDataDir,
+    apiKey,
+  })
 }
 
 type ChatLayerModelDecision =
@@ -879,7 +865,6 @@ const buildReceiptFactoryChatJobPayload = (input: {
   readonly userId: string
   readonly organizationId?: string
   readonly objectiveId?: string
-  readonly openAiApiKeySecretRef?: string
   readonly userText?: string
   readonly systemPrompt?: string
   readonly messages?: readonly UIMessage[]
@@ -897,7 +882,6 @@ const buildReceiptFactoryChatJobPayload = (input: {
   userId: input.userId,
   organizationId: input.organizationId,
   receiptConnectGatewayUrl: resolveReceiptConnectGatewayUrl(),
-  openAiApiKeySecretRef: input.openAiApiKeySecretRef,
   objectiveId: input.objectiveId,
   problem: buildReceiptProblem({
     userText: input.userText,
@@ -1577,22 +1561,11 @@ export class ReceiptChatService extends ServiceMap.Service<
 
                   await recordChatTurnStartedOnce().catch(() => undefined)
                   factoryTurnStarted = true
-                  const openAiApiKey = await resolveReceiptOpenAiApiKey({
+                  await syncReceiptOpenAiEnv({
+                    receiptDataDir,
                     organizationId,
                     providerApiKeyOverride,
                   })
-                  const openAiApiKeySecretRef = openAiApiKey
-                    ? `openai:${requestId}:${crypto.randomUUID()}`
-                    : undefined
-                  if (openAiApiKeySecretRef && openAiApiKey) {
-                    await publishReceiptEphemeralSecret({
-                      serverUrl,
-                      id: openAiApiKeySecretRef,
-                      value: openAiApiKey,
-                      ttlMs: RECEIPT_OPENAI_KEY_SECRET_TTL_MS,
-                      abortSignal,
-                    })
-                  }
 
                   const enqueueResponse = await fetchJson<{
                     readonly ok: boolean
@@ -1615,7 +1588,6 @@ export class ReceiptChatService extends ServiceMap.Service<
                           userId,
                           organizationId,
                           objectiveId,
-                          openAiApiKeySecretRef,
                           userText,
                           systemPrompt,
                           messages,

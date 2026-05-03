@@ -5,8 +5,9 @@ import { CodexControlSignalError, type CodexExecutor, type CodexRunControl, type
 import type { FactoryService } from "../../../services/factory-service";
 import { factoryChatCodexArtifactPaths, readTextTail } from "../../../services/factory-codex-artifacts";
 import { buildEvidenceBundle, writeAlignmentMarkdown } from "../../../services/factory-evidence-bundle";
-import { getReceiptEphemeralSecret } from "../../../services/ephemeral-secrets";
+import { readReceiptOpenAiApiKey } from "../../../services/receipt-openai-env";
 import { issueReceiptConnectJwt, readReceiptConnectJwtSecret } from "../../../services/receipt-connect-auth-token";
+import { resolveReceiptTenantContext } from "../../../server/tenant-context";
 import { diffGitChangedSnapshots, gitChangedFileSnapshots, gitChangedFiles, asString, summarizeChildProgress } from "./input";
 
 const DIRECT_CODEX_MUTATION_MESSAGE = "Direct Codex probes are read-only. This work needs code changes; create or react a Factory objective instead.";
@@ -46,12 +47,18 @@ const receiptConnectEnv = (input: {
   return env;
 };
 
-const openAiAuthEnv = (
-  payload: Record<string, unknown> | undefined,
-): NodeJS.ProcessEnv => {
-  const apiKey = getReceiptEphemeralSecret(
-    asString(payload?.openAiApiKeySecretRef),
-  );
+const openAiAuthEnv = async (input: {
+  readonly dataDir: string;
+  readonly repoRoot: string;
+  readonly payload?: Record<string, unknown>;
+}): Promise<NodeJS.ProcessEnv> => {
+  const context = resolveReceiptTenantContext({
+    repoRoot: input.repoRoot,
+    legacyDataDir: input.dataDir,
+    userId: asString(input.payload?.userId),
+    organizationId: asString(input.payload?.organizationId),
+  });
+  const apiKey = await readReceiptOpenAiApiKey(context.dataDir);
   return apiKey ? { OPENAI_API_KEY: apiKey } : {};
 };
 
@@ -146,7 +153,11 @@ export const runFactoryCodexJob = async (input: {
   }
   env = {
     ...(env ?? {}),
-    ...openAiAuthEnv(input.payload),
+    ...await openAiAuthEnv({
+      dataDir: input.dataDir,
+      repoRoot: input.repoRoot,
+      payload: input.payload,
+    }),
     ...receiptConnectEnv({
       payload: input.payload,
       jobId: input.jobId,

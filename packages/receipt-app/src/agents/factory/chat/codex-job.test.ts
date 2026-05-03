@@ -5,10 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "bun:test";
 
 import type { CodexExecutor, CodexRunInput } from "../../../adapters/codex-executor";
-import {
-  clearReceiptEphemeralSecretsForTest,
-  putReceiptEphemeralSecret,
-} from "../../../services/ephemeral-secrets";
+import { writeReceiptOpenAiApiKey } from "../../../services/receipt-openai-env";
 import { verifyReceiptConnectJwt } from "../../../services/receipt-connect-auth-token";
 import { runFactoryCodexJob } from "./codex-job";
 
@@ -33,7 +30,6 @@ const restoreEnv = (): void => {
 describe("runFactoryCodexJob", () => {
   afterEach(() => {
     restoreEnv();
-    clearReceiptEphemeralSecretsForTest();
   });
 
   it("passes app-issued Receipt Connect transport env to the Codex executor", async () => {
@@ -88,12 +84,12 @@ describe("runFactoryCodexJob", () => {
     }
   });
 
-  it("resolves an ephemeral OpenAI API key reference for the Codex executor", async () => {
+  it("resolves the tenant Receipt OpenAI API key for the Codex executor", async () => {
     const dataDir = await mkdtemp(path.join(os.tmpdir(), "receipt-codex-job-test-"));
     let codexInput: CodexRunInput | undefined;
-    putReceiptEphemeralSecret({
-      id: "openai:job_openai_env",
-      value: "sk-test-openai-byok",
+    await writeReceiptOpenAiApiKey({
+      dataDir,
+      apiKey: "sk-test-openai-byok",
     });
     const executor: CodexExecutor = {
       async run(input) {
@@ -120,7 +116,6 @@ describe("runFactoryCodexJob", () => {
         executor,
         payload: {
           userId: "user-connect",
-          openAiApiKeySecretRef: "openai:job_openai_env",
         },
       });
 

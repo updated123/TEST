@@ -9,6 +9,7 @@ dist/
 .railway/
 .receipt/data/
 .receipt/factory/
+.receipt/tenants/
 .receipt/resonate/
 .receipt/home/
 .receipt/docker/

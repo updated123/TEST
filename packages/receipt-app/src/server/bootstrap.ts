@@ -109,7 +109,6 @@ import {
   createReceiptConnectGateway,
 } from "../services/receipt-connect-command-proxy";
 import { registerReceiptConnectRoutes } from "./receipt-connect-routes";
-import { putReceiptEphemeralSecret } from "../services/ephemeral-secrets";
 
 // ============================================================================
 // Config
@@ -1594,40 +1593,6 @@ app.post("/agents/:id/jobs", async (c) => {
   });
   sse.publish("jobs", job.id);
   return jsonResponse(202, { ok: true, job });
-});
-
-app.post("/internal/ephemeral-secrets", async (c) => {
-  const requiredToken = process.env.RECEIPT_INTERNAL_API_TOKEN?.trim();
-  if (
-    requiredToken &&
-    c.req.raw.headers.get("x-receipt-internal-token") !== requiredToken
-  ) {
-    return jsonResponse(401, { ok: false, error: "unauthorized" });
-  }
-
-  let body: Record<string, unknown>;
-  try {
-    body = await readJsonBody(c.req.raw);
-  } catch (error) {
-    if (error instanceof BadJsonError) {
-      return jsonResponse(400, { ok: false, error: error.message });
-    }
-    throw error;
-  }
-
-  try {
-    putReceiptEphemeralSecret({
-      id: typeof body.id === "string" ? body.id : "",
-      value: typeof body.value === "string" ? body.value : "",
-      ttlMs: typeof body.ttlMs === "number" ? body.ttlMs : undefined,
-    });
-    return jsonResponse(200, { ok: true });
-  } catch (error) {
-    return jsonResponse(400, {
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
 });
 
 registerReceiptConnectRoutes({
