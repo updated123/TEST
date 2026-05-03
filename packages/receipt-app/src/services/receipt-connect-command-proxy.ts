@@ -697,6 +697,7 @@ export const connectReceiptCommandProxy = async (input: {
       input.onStatus?.(
         `receipt connect active: ${capabilityNames.join(", ")}`,
       );
+      input.onStatus?.("receipt connect waiting for cloud worker commands. Press Ctrl-C to disconnect.");
     });
     ws.addEventListener("message", (event) => {
       void (async () => {
@@ -706,6 +707,7 @@ export const connectReceiptCommandProxy = async (input: {
         const capability = asString(message.capability);
         const argv = asStringArray(message.argv);
         if (!requestId || !capability || !argv) return;
+        input.onStatus?.(`receipt connect running: ${capability}`);
         const result = await executeLocalReceiptProxyCommand({
           requestId,
           capability,
@@ -713,6 +715,7 @@ export const connectReceiptCommandProxy = async (input: {
           timeoutMs: typeof message.timeoutMs === "number" ? message.timeoutMs : undefined,
         });
         ws.send(JSON.stringify({ type: "command.result", ...result }));
+        input.onStatus?.(`receipt connect completed: ${capability} exit ${result.exitCode}`);
       })().catch((error) => {
         input.onStatus?.(`receipt connect command failed: ${error instanceof Error ? error.message : String(error)}`);
       });
@@ -727,6 +730,7 @@ export const connectReceiptCommandProxy = async (input: {
         reject(new Error(`failed to connect to ${serverUrl}`));
         return;
       }
+      input.onStatus?.("receipt connect disconnected.");
       resolve();
     });
   });

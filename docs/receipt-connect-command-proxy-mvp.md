@@ -286,6 +286,16 @@ Connect resolution. Even when the same hosted process serves jobs and the
 Connect gateway, the credential-proxy path must be configured through the
 Connect gateway variable so it is an explicit deployment choice.
 
+For local Lima workers on macOS, the VM cannot use `127.0.0.1` to reach the
+host's local gateway because that address points back at the guest. Set the
+worker-side gateway to the host alias instead:
+
+```sh
+RECEIPT_CONNECT_GATEWAY_URL=http://host.lima.internal:8787
+```
+
+Hosted cloud workers should use the hosted gateway URL, not the Lima host alias.
+
 `receipt connect` opens the browser login first, then scans the configured local
 CLI capability list after the Better Auth callback succeeds. That lets the
 registered manifest carry the authenticated `userId`, organization id, session
