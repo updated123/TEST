@@ -92,8 +92,6 @@ export type ReceiptConnectEndpoint = {
   readonly authUrl: string;
 };
 
-const BUILTIN_RECEIPT_CONNECT_PROD_URL = "https://app.receiptfactory.com";
-
 const normalizeCommandName = (value: string | undefined): string | undefined => {
   const normalized = value?.trim();
   if (!normalized || !/^[a-zA-Z0-9._+-]+$/.test(normalized)) return undefined;
@@ -195,10 +193,12 @@ export const resolveReceiptConnectEndpoint = (input: {
       target === "prod" ? "RECEIPT_CONNECT_URL" : "RECEIPT_CONNECT_DEV_URL",
       target === "prod" ? "RECEIPT_APP_URL" : "RECEIPT_DEV_APP_URL",
       ...(target === "dev" ? ["RECEIPT_SERVER_URL"] : []),
-    ) || (target === "prod" ? BUILTIN_RECEIPT_CONNECT_PROD_URL : undefined);
+    );
   if (!serverUrl) {
     throw new Error(
-      "receipt connect dev URL is not configured. Set RECEIPT_CONNECT_DEV_URL.",
+      target === "prod"
+        ? "receipt connect production URL is not configured yet. Set RECEIPT_CONNECT_PROD_URL or RECEIPT_CONNECT_URL."
+        : "receipt connect dev URL is not configured. Set RECEIPT_CONNECT_DEV_URL.",
     );
   }
   return {

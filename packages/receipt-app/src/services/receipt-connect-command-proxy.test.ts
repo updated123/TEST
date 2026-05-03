@@ -125,16 +125,14 @@ describe("Receipt Connect command proxy", () => {
     });
   });
 
-  it("uses the packaged production target when no env override is set", () => {
+  it("requires config for the production target until the hosted URL is known", () => {
     delete process.env.RECEIPT_CONNECT_PROD_URL;
     delete process.env.RECEIPT_CONNECT_URL;
     delete process.env.RECEIPT_APP_URL;
 
-    expect(resolveReceiptConnectEndpoint()).toMatchObject({
-      name: "prod",
-      serverUrl: "https://app.receiptfactory.com",
-      authUrl: "https://app.receiptfactory.com",
-    });
+    expect(() => resolveReceiptConnectEndpoint()).toThrow(
+      "receipt connect production URL is not configured yet.",
+    );
   });
 
   it("writes executable shims for active capabilities", async () => {
