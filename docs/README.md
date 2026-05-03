@@ -11,6 +11,7 @@ Use these entrypoints first:
 - [`factory-on-receipt.md`](./factory-on-receipt.md): how Factory sits on top of Receipt
 - [`factory-agent-orchestration.md`](./factory-agent-orchestration.md): Factory execution and orchestration details
 - [`factory-self-improvement.md`](./factory-self-improvement.md): audit and improvement model
+- [`receipt-connect-command-proxy-mvp.md`](./receipt-connect-command-proxy-mvp.md): MVP plan for `receipt connect` local CLI command proxying
 - [`api/README.md`](./api/README.md): CLI, HTTP, SDK, SSE, and stream API docs
 
 These files are intentionally preserved as imported Receipt documentation. Some path examples still describe the original standalone Receipt repo layout rather than every integrated monorepo path in `ReceiptFactory`.
