@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 
 import {
   createReceiptConnectGateway,
+  DEFAULT_RECEIPT_CONNECT_COMMANDS,
   detectReceiptConnectCapabilities,
   writeReceiptProxyShims,
 } from "./receipt-connect-command-proxy";
@@ -18,6 +19,16 @@ afterEach(async () => {
 });
 
 describe("Receipt Connect command proxy", () => {
+  it("keeps the automatic MVP capability scan narrow", () => {
+    expect([...DEFAULT_RECEIPT_CONNECT_COMMANDS]).toEqual([
+      "aws",
+      "git",
+      "datadog",
+      "kubectl",
+      "gcloud",
+    ]);
+  });
+
   it("routes argv-only command requests to an active capability session", async () => {
     const gateway = createReceiptConnectGateway();
     const sent: string[] = [];

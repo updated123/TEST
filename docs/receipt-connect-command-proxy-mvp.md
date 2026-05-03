@@ -231,12 +231,12 @@ Example capability registration:
 For MVP, start with a fixed set of known command names:
 
 - `aws`
-- `gh`
-- `gcloud`
-- `az`
+- `git`
+- `datadog`
 - `kubectl`
+- `gcloud`
 
-The desired product behavior is broader than this initial list: anything the user's connected local CLI advertises should become available in the VM. The fixed list is only a bootstrap list for capability detection.
+This list is intentionally narrow for the first hosted infra-agent path. Later, make the allowed capability list a per-user or per-organization config in the hosted app so the infra agent knows exactly which command names it may expect for that actor. Explicit `receipt connect --capability <name>` remains available for development and controlled experiments.
 
 Current MVP command surface:
 

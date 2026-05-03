@@ -78,19 +78,10 @@ const MAX_PROXY_OUTPUT_BYTES = 10 * 1024 * 1024;
 
 export const DEFAULT_RECEIPT_CONNECT_COMMANDS = [
   "aws",
-  "gh",
-  "gcloud",
-  "az",
+  "git",
+  "datadog",
   "kubectl",
-  "terraform",
-  "pulumi",
-  "helm",
-  "docker",
-  "fly",
-  "vercel",
-  "railway",
-  "supabase",
-  "stripe",
+  "gcloud",
 ] as const;
 
 const normalizeCommandName = (value: string | undefined): string | undefined => {
