@@ -48,6 +48,8 @@ type FactoryChatToolsInput = {
   readonly profileRoot: string;
   readonly problem: string;
   readonly chatId?: string;
+  readonly userId?: string;
+  readonly organizationId?: string;
   readonly continuationDepth: number;
   readonly currentJobId?: string;
   readonly dataDir?: string;
@@ -279,6 +281,8 @@ const createCodexRunTool = (input: FactoryChatToolsInput): AgentToolExecutor =>
         parentStream: input.stream,
         stream: input.stream,
         profileId: input.profile.root.id,
+        ...(input.userId ? { userId: input.userId } : {}),
+        ...(input.organizationId ? { organizationId: input.organizationId } : {}),
         ...(objectiveId ? { objectiveId } : {}),
         mode: "read_only_probe",
         readOnly: true,

@@ -985,6 +985,8 @@ const buildReceiptFactoryChatJobPayload = (input: {
   readonly sessionStream: string
   readonly factoryProfileId: string
   readonly threadId: string
+  readonly userId: string
+  readonly organizationId?: string
   readonly objectiveId?: string
   readonly userText?: string
   readonly systemPrompt?: string
@@ -1000,6 +1002,8 @@ const buildReceiptFactoryChatJobPayload = (input: {
   supervisorSessionId: input.requestId,
   profileId: input.factoryProfileId,
   chatId: input.threadId,
+  userId: input.userId,
+  organizationId: input.organizationId,
   objectiveId: input.objectiveId,
   problem: buildReceiptProblem({
     userText: input.userText,
@@ -1724,6 +1728,8 @@ export class ReceiptChatService extends ServiceMap.Service<
                           sessionStream,
                           factoryProfileId,
                           threadId,
+                          userId,
+                          organizationId,
                           objectiveId,
                           userText,
                           systemPrompt,

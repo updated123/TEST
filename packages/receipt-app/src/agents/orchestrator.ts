@@ -30,6 +30,8 @@ export type OrchestratorRunInput = AgentRunInput & {
   readonly profileRoot?: string;
   readonly objectiveId?: string;
   readonly profileId?: string;
+  readonly userId?: string;
+  readonly organizationId?: string;
   readonly continuationDepth?: number;
   readonly supervisorSessionId?: string;
   readonly llmStructured?: <Schema extends ZodTypeAny>(opts: {

@@ -105,6 +105,10 @@ import {
 } from "../lib/durable-execution";
 import { factoryChatCodexArtifactPaths } from "../services/factory-codex-artifacts";
 import { syncAppChatContextMirrorToPostgres } from "./postgres-chat-context-mirror";
+import {
+  createReceiptConnectGateway,
+} from "../services/receipt-connect-command-proxy";
+import { registerReceiptConnectRoutes } from "./receipt-connect-routes";
 
 // ============================================================================
 // Config
@@ -166,6 +170,7 @@ let queueImpl: JobBackend | undefined;
 let factoryServiceRef: FactoryService | undefined;
 let appChatMirrorSyncPromise: Promise<void> | undefined;
 let appChatMirrorSyncRequested = false;
+const receiptConnectGateway = createReceiptConnectGateway();
 
 /**
  * The Start app shell reads Receipt state through Zero/Postgres. Canonical
@@ -1588,6 +1593,11 @@ app.post("/agents/:id/jobs", async (c) => {
   });
   sse.publish("jobs", job.id);
   return jsonResponse(202, { ok: true, job });
+});
+
+registerReceiptConnectRoutes({
+  app,
+  gateway: receiptConnectGateway,
 });
 
 app.get("/healthz", async () => {

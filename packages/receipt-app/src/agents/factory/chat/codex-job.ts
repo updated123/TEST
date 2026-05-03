@@ -83,6 +83,7 @@ export const runFactoryCodexJob = async (input: {
   let renderedPrompt = input.prompt;
   let readOnly = input.payload?.readOnly === true || asString(input.payload?.mode) === "read_only_probe";
   let env: NodeJS.ProcessEnv | undefined;
+  const receiptConnectUserId = asString(input.payload?.userId);
   if (input.factoryService && input.payload) {
     const prepared = await input.factoryService.prepareDirectCodexProbePacket({
       jobId: input.jobId,
@@ -100,6 +101,12 @@ export const runFactoryCodexJob = async (input: {
     env = prepared.env;
   } else {
     await fs.rm(artifacts.resultPath, { force: true });
+  }
+  if (receiptConnectUserId) {
+    env = {
+      ...(env ?? {}),
+      RECEIPT_CONNECT_USER_ID: receiptConnectUserId,
+    };
   }
 
   let progressStopped = false;

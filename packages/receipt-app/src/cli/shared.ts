@@ -43,6 +43,8 @@ Commands:
   receipt jobs follow-up <job-id> [--payload-json <json>]
   receipt jobs abort <job-id> [--reason <text>]
   receipt abort <job-id> [--reason <text>]
+  receipt connect [--server-url <url>] [--user-id <id>] [--capability <name>...]
+  receipt proxy exec --capability <name> -- <args...>
   receipt memory <read|search|summarize|commit|diff> <scope> [options]
   receipt memory prefs <list|add|remove> [options]
   receipt sessions <search|read> [args] [options]

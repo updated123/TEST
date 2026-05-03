@@ -4,6 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { buildTelemetryEvidenceRecord, writeTelemetryEvidenceRecord } from "../telemetry/artifacts";
+import {
+  fetchReceiptConnectActiveCapabilities,
+  writeReceiptProxyShims,
+} from "../services/receipt-connect-command-proxy";
 
 export type CodexRunInput = {
   readonly prompt: string;
@@ -285,6 +289,32 @@ const resolveIsolatedCodexHomeRoot = (env: NodeJS.ProcessEnv, workspacePath: str
   return path.join(workspacePath, ".receipt", "codex-home-runtime");
 };
 
+const prepareReceiptCommandProxyShimDir = async (
+  env: NodeJS.ProcessEnv,
+  workspacePath: string,
+): Promise<string | undefined> => {
+  if (env.RECEIPT_CONNECT_AUTO_SHIMS === "0") return undefined;
+  const serverUrl = env.RECEIPT_PROXY_SERVER_URL ?? env.RECEIPT_SERVER_URL;
+  const userId = env.RECEIPT_CONNECT_USER_ID;
+  if (!userId?.trim()) return undefined;
+  const capabilities = await fetchReceiptConnectActiveCapabilities({
+    serverUrl,
+    token: env.RECEIPT_CONNECT_TOKEN,
+    userId,
+  }).catch(() => []);
+  if (capabilities.length === 0) return undefined;
+
+  const shimDir = path.join(workspacePath, ".receipt", "command-proxy-shims");
+  await writeReceiptProxyShims({
+    shimDir,
+    capabilities,
+    serverUrl,
+    token: env.RECEIPT_CONNECT_TOKEN,
+    userId,
+  });
+  return shimDir;
+};
+
 const prepareIsolatedCodexHome = async (
   env: NodeJS.ProcessEnv,
   workspacePath: string,
@@ -529,6 +559,11 @@ export class LocalCodexExecutor implements CodexExecutor {
     if (input.isolateCodexHome) {
       isolatedCodexHome = await prepareIsolatedCodexHome(childEnv, input.workspacePath, input.repoSkillPaths);
       if (isolatedCodexHome) childEnv.CODEX_HOME = isolatedCodexHome;
+    }
+    const receiptProxyShimDir = await prepareReceiptCommandProxyShimDir(childEnv, input.workspacePath);
+    if (receiptProxyShimDir) {
+      childEnv.PATH = prependPath(receiptProxyShimDir, childEnv.PATH);
+      childEnv.RECEIPT_CONNECT_SHIM_DIR = receiptProxyShimDir;
     }
 
     try {

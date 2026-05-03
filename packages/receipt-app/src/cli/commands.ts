@@ -20,6 +20,11 @@ import {
   repoUserPreferenceScope,
 } from "../services/conversation-memory";
 import { repoKeyForRoot } from "../services/factory-chat-profiles";
+import {
+  connectReceiptCommandProxy,
+  detectReceiptConnectCapabilities,
+  executeReceiptProxyCommand,
+} from "../services/receipt-connect-command-proxy";
 import { readSessionHistory, searchSessionHistory } from "../services/session-history";
 import {
   asIntegerFlag,
@@ -471,6 +476,53 @@ const commandJobs = async (args: ReadonlyArray<string>, flags: Flags): Promise<v
   }
 };
 
+const stringFlagValues = (flags: Flags, key: string): ReadonlyArray<string> => {
+  const value = flags[key];
+  if (Array.isArray(value)) return value;
+  return typeof value === "string" ? [value] : [];
+};
+
+const commandConnect = async (flags: Flags): Promise<void> => {
+  const explicitCapabilities = [
+    ...stringFlagValues(flags, "capability"),
+    ...stringFlagValues(flags, "capabilities").flatMap((value) => value.split(",")),
+  ]
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const capabilities = explicitCapabilities.length > 0
+    ? await detectReceiptConnectCapabilities({ commands: explicitCapabilities })
+    : await detectReceiptConnectCapabilities();
+  await connectReceiptCommandProxy({
+    serverUrl: asString(flags, "server-url"),
+    userId: asString(flags, "user-id"),
+    sessionId: asString(flags, "session-id"),
+    capabilities,
+    onStatus: (message) => {
+      console.error(message);
+    },
+  });
+};
+
+const commandProxy = async (
+  args: ReadonlyArray<string>,
+  flags: Flags,
+): Promise<void> => {
+  const subcommand = args[0];
+  if (subcommand !== "exec") throw new Error("proxy subcommand must be exec");
+  const capability = asString(flags, "capability");
+  if (!capability) throw new Error("proxy exec requires --capability");
+  const result = await executeReceiptProxyCommand({
+    serverUrl: asString(flags, "server-url"),
+    userId: asString(flags, "user-id"),
+    capability,
+    argv: args.slice(1),
+    timeoutMs: parseNumberFlag(flags, "timeout-ms"),
+  });
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
+  process.exitCode = result.exitCode;
+};
+
 const resolveCliRepoKey = async (flags: Flags): Promise<string | undefined> => {
   const candidate = asString(flags, "repo-root") ?? await detectGitRoot(ROOT);
   return candidate ? repoKeyForRoot(path.resolve(candidate)) : undefined;
@@ -780,6 +832,12 @@ export const runCliCommand = async (parsed: ParsedArgs): Promise<void> => {
       await commandAbort(jobId, parsed.flags);
       return;
     }
+    case "connect":
+      await commandConnect(parsed.flags);
+      return;
+    case "proxy":
+      await commandProxy(parsed.args, parsed.flags);
+      return;
     case "memory":
       await commandMemory(parsed.args, parsed.flags);
       return;

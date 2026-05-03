@@ -154,7 +154,7 @@ Example:
   "userId": "user_123",
   "jobId": "job_456",
   "capability": "aws",
-  "argv": ["aws", "sts", "get-caller-identity"]
+  "argv": ["sts", "get-caller-identity"]
 }
 ```
 
@@ -237,6 +237,29 @@ For MVP, start with a fixed set of known command names:
 - `kubectl`
 
 The desired product behavior is broader than this initial list: anything the user's connected local CLI advertises should become available in the VM. The fixed list is only a bootstrap list for capability detection.
+
+Current MVP command surface:
+
+```sh
+receipt connect --server-url https://receipt.example.com --user-id <user-id>
+receipt proxy exec --capability aws -- sts get-caller-identity
+```
+
+The server exposes:
+
+- `GET /connect/ws` for the long-lived local CLI websocket.
+- `GET /connect/capabilities` so workers can see the active capability names.
+- `POST /connect/commands` for argv-only command requests routed to the active local session.
+
+The worker runtime generates transparent PATH shims before Codex starts. If `/connect/capabilities` reports an active `aws` connection, the worker writes:
+
+```txt
+<worktree>/.receipt/command-proxy-shims/aws
+```
+
+and prepends that directory to `PATH`. If there is no active `aws` capability for the user, the worker does not shadow `aws`; the command either resolves normally in the VM or fails normally as missing.
+
+Automatic worker shims are actor-scoped. The chat/job payload carries the Better Auth user id into the Receipt worker as `RECEIPT_CONNECT_USER_ID`; without that value, the worker does not create proxy shims. The command and capability endpoints also require `userId` so a cloud VM cannot accidentally bind to another user's active `receipt connect` session.
 
 ## CLI Login Mechanism
 

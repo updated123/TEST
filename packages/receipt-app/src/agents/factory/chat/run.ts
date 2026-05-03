@@ -91,6 +91,8 @@ export type FactoryChatRunInput = Omit<AgentRunInput, "config" | "prompts" | "ll
     readonly schemaName: string;
   }) => Promise<{ readonly parsed: ZodInfer<Schema>; readonly raw: string }>;
   readonly profileId?: string;
+  readonly userId?: string;
+  readonly organizationId?: string;
   readonly continuationDepth?: number;
 };
 
@@ -563,6 +565,8 @@ export const runFactoryChat = async (input: FactoryChatRunInput): Promise<AgentR
     profileRoot,
     problem: input.problem,
     chatId: resolvedChatId,
+    userId: input.userId,
+    organizationId: input.organizationId,
     continuationDepth,
     currentJobId: input.control?.jobId,
     dataDir: input.dataDir,
