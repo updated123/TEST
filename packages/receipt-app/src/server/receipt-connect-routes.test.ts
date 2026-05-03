@@ -45,6 +45,7 @@ describe("Receipt Connect routes", () => {
     gateway.register({
       sessionId: "session-user-1",
       userId: "user-1",
+      organizationId: "org-1",
       capabilities: {
         aws: { command: "aws", path: "/usr/local/bin/aws" },
       },
@@ -58,6 +59,21 @@ describe("Receipt Connect routes", () => {
     await expect(response.json()).resolves.toMatchObject({
       ok: true,
       capabilities: ["aws"],
+      manifest: {
+        kind: "receipt-connect.capability-manifest",
+        schemaVersion: 1,
+        transport: "receipt-connect",
+        userId: "user-1",
+        organizationId: "org-1",
+        status: "online",
+        capabilities: {
+          aws: {
+            command: "aws",
+            path: "/usr/local/bin/aws",
+            source: "local-cli",
+          },
+        },
+      },
     });
   });
 

@@ -2,6 +2,9 @@ import type { Hono } from "hono";
 import { upgradeWebSocket } from "hono/bun";
 
 import { json } from "../framework/http";
+import {
+  parseReceiptConnectCapabilityManifest,
+} from "../services/receipt-connect-command-proxy";
 import type {
   ReceiptConnectCapabilityStatus,
   ReceiptConnectGateway,
@@ -90,6 +93,17 @@ const parseCapabilities = (
   return capabilities;
 };
 
+const parseCapabilityManifestQuery = (
+  raw: string | undefined,
+): ReturnType<typeof parseReceiptConnectCapabilityManifest> => {
+  if (!raw?.trim()) return undefined;
+  try {
+    return parseReceiptConnectCapabilityManifest(JSON.parse(raw) as unknown);
+  } catch {
+    return undefined;
+  }
+};
+
 export const registerReceiptConnectRoutes = (input: {
   readonly app: Hono;
   readonly gateway: ReceiptConnectGateway;
@@ -118,12 +132,14 @@ export const registerReceiptConnectRoutes = (input: {
       const sessionId =
         c.req.query("sessionId")?.trim()
         || `conn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-      const capabilities = parseCapabilities(c.req.query("capabilities"));
+      const manifest = parseCapabilityManifestQuery(c.req.query("manifest"));
+      const capabilities = manifest?.capabilities ?? parseCapabilities(c.req.query("capabilities"));
 
       return {
         onOpen(_event, ws) {
           gateway.register({
             userId,
+            organizationId: authorization.organizationId ?? manifest?.organizationId,
             sessionId,
             capabilities,
             socket: {
@@ -158,6 +174,7 @@ export const registerReceiptConnectRoutes = (input: {
     return json(200, {
       ok: true,
       capabilities: gateway.activeCapabilities(userId),
+      manifest: gateway.manifest(userId),
       sessions: gateway.snapshot(userId),
     });
   });

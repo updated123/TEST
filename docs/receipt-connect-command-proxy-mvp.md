@@ -197,8 +197,8 @@ Responsibilities:
 - Start a CLI login flow against the hosted app.
 - Bind the local connection to the Better Auth user.
 - Store or reuse the local CLI session token.
-- Detect available local binaries with normal PATH lookup.
-- Register available capabilities with the server.
+- After login succeeds, detect available local binaries with normal PATH lookup.
+- Register the discovered capability manifest with the server.
 - Maintain a persistent websocket or equivalent control channel.
 - Receive command execution requests.
 - Execute requested commands locally as argv arrays.
@@ -206,27 +206,45 @@ Responsibilities:
 - Send final exit code and completion metadata.
 - Reconnect cleanly after transient network failures.
 
-Example capability registration:
+Example capability manifest:
 
 ```json
 {
+  "kind": "receipt-connect.capability-manifest",
+  "schemaVersion": 1,
+  "transport": "receipt-connect",
+  "userId": "user_123",
+  "organizationId": "org_123",
   "sessionId": "conn_123",
+  "status": "online",
   "capabilities": {
     "aws": {
-      "enabled": true,
-      "path": "/opt/homebrew/bin/aws"
+      "command": "aws",
+      "path": "/opt/homebrew/bin/aws",
+      "source": "local-cli",
+      "discoveredAt": "2026-05-03T07:47:23.882Z"
     },
-    "gh": {
-      "enabled": true,
-      "path": "/opt/homebrew/bin/gh"
+    "git": {
+      "command": "git",
+      "path": "/usr/bin/git",
+      "source": "local-cli",
+      "discoveredAt": "2026-05-03T07:47:23.882Z"
     },
     "kubectl": {
-      "enabled": true,
-      "path": "/opt/homebrew/bin/kubectl"
+      "command": "kubectl",
+      "path": "/opt/homebrew/bin/kubectl",
+      "source": "local-cli",
+      "discoveredAt": "2026-05-03T07:47:23.882Z"
     }
   }
 }
 ```
+
+This manifest is the server-facing storage shape. The server can persist it
+under the tenant/user context and expose the same shape to cloud workers. The
+worker and Lima VM paths should only use it to decide which command shims to
+create; the `path` field documents what was found on the user's machine and is
+not executed inside the VM.
 
 For MVP, start with a fixed set of known command names:
 
@@ -259,10 +277,12 @@ resolves URLs from config instead of requiring users to paste raw URLs:
 `--server-url` and `--auth-url` remain escape hatches for self-hosted or smoke-test
 setups, but they are not the normal user-facing path.
 
-`receipt connect` automatically scans the configured local CLI capability list
-before opening the browser login. `receipt connect setup` is only a dry-run
-diagnostic that reports which commands are installed locally; it is not a
-separate required setup step.
+`receipt connect` opens the browser login first, then scans the configured local
+CLI capability list after the Better Auth callback succeeds. That lets the
+registered manifest carry the authenticated `userId`, organization id, session
+id, and discovered commands in one server-storable object. `receipt connect
+setup` is only a dry-run diagnostic that reports the same manifest shape with
+`status: "offline"`; it is not a separate required setup step.
 
 Normal `receipt connect` auth is Better Auth backed:
 
@@ -279,7 +299,7 @@ Receipt Connect JWT.
 The server exposes:
 
 - `GET /connect/ws` for the long-lived local CLI websocket.
-- `GET /connect/capabilities` so workers can see the active capability names.
+- `GET /connect/capabilities` so workers can see active capability names and the current capability manifest.
 - `POST /connect/commands` for argv-only command requests routed to the active local session.
 
 The worker runtime generates transparent PATH shims before Codex starts. If `/connect/capabilities` reports an active `aws` connection, the worker writes:

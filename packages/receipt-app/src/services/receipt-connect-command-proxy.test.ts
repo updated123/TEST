@@ -4,9 +4,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "bun:test";
 
 import {
+  createReceiptConnectCapabilityManifest,
   createReceiptConnectGateway,
   DEFAULT_RECEIPT_CONNECT_COMMANDS,
   detectReceiptConnectCapabilities,
+  parseReceiptConnectCapabilityManifest,
   resolveReceiptConnectEndpoint,
   writeReceiptProxyShims,
 } from "./receipt-connect-command-proxy";
@@ -101,6 +103,37 @@ describe("Receipt Connect command proxy", () => {
 
     expect(Object.keys(capabilities)).toEqual(["aws"]);
     expect(capabilities.aws?.path).toBe("/opt/homebrew/bin/aws");
+    expect(capabilities.aws?.source).toBe("local-cli");
+  });
+
+  it("uses one manifest shape for local discovery and server registration", () => {
+    const manifest = createReceiptConnectCapabilityManifest({
+      userId: "user-1",
+      organizationId: "org-1",
+      sessionId: "session-1",
+      status: "online",
+      capabilities: {
+        aws: { command: "aws", path: "/usr/local/bin/aws" },
+      },
+    });
+
+    expect(manifest).toMatchObject({
+      kind: "receipt-connect.capability-manifest",
+      schemaVersion: 1,
+      transport: "receipt-connect",
+      userId: "user-1",
+      organizationId: "org-1",
+      sessionId: "session-1",
+      status: "online",
+      capabilities: {
+        aws: {
+          command: "aws",
+          path: "/usr/local/bin/aws",
+          source: "local-cli",
+        },
+      },
+    });
+    expect(parseReceiptConnectCapabilityManifest(manifest)).toEqual(manifest);
   });
 
   it("resolves receipt connect target names from config", () => {

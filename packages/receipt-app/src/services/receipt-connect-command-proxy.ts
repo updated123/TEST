@@ -7,14 +7,31 @@ import { fileURLToPath } from "node:url";
 export type ReceiptConnectCapabilityStatus = {
   readonly command: string;
   readonly path?: string;
+  readonly source?: "local-cli";
+  readonly discoveredAt?: string;
+};
+
+export type ReceiptConnectCapabilityManifest = {
+  readonly kind: "receipt-connect.capability-manifest";
+  readonly schemaVersion: 1;
+  readonly transport: "receipt-connect";
+  readonly userId?: string;
+  readonly organizationId?: string;
+  readonly sessionId?: string;
+  readonly status?: "online" | "offline";
+  readonly connectedAt?: string;
+  readonly lastSeenAt?: string;
+  readonly capabilities: Readonly<Record<string, ReceiptConnectCapabilityStatus>>;
 };
 
 export type ReceiptConnectSessionSnapshot = {
   readonly sessionId: string;
   readonly userId: string;
+  readonly organizationId?: string;
   readonly connectedAt: string;
   readonly lastSeenAt: string;
   readonly capabilities: Readonly<Record<string, ReceiptConnectCapabilityStatus>>;
+  readonly manifest: ReceiptConnectCapabilityManifest;
 };
 
 export type ReceiptProxyCommandRequest = {
@@ -50,6 +67,7 @@ type PendingCommand = {
 type ConnectedSession = {
   readonly sessionId: string;
   readonly userId: string;
+  readonly organizationId?: string;
   readonly connectedAt: string;
   lastSeenAt: string;
   readonly capabilities: Readonly<Record<string, ReceiptConnectCapabilityStatus>>;
@@ -137,6 +155,95 @@ const looksLikeUrl = (value: string): boolean => {
   } catch {
     return false;
   }
+};
+
+const normalizeReceiptConnectCapabilityStatus = (
+  key: string,
+  value: unknown,
+  discoveredAt?: string,
+): ReceiptConnectCapabilityStatus | undefined => {
+  const capability = normalizeCommandName(key);
+  if (!capability) return undefined;
+  const record = value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+  const command = normalizeCommandName(
+    typeof record.command === "string" ? record.command : capability,
+  );
+  if (!command) return undefined;
+  return {
+    command,
+    path: typeof record.path === "string" && record.path.trim() ? record.path.trim() : undefined,
+    source: "local-cli",
+    discoveredAt: typeof record.discoveredAt === "string" && record.discoveredAt.trim()
+      ? record.discoveredAt.trim()
+      : discoveredAt,
+  };
+};
+
+export const normalizeReceiptConnectCapabilities = (
+  capabilities: Readonly<Record<string, ReceiptConnectCapabilityStatus>>,
+  discoveredAt?: string,
+): Readonly<Record<string, ReceiptConnectCapabilityStatus>> => {
+  const normalized: Record<string, ReceiptConnectCapabilityStatus> = {};
+  for (const [key, value] of Object.entries(capabilities)) {
+    const capability = normalizeCommandName(key);
+    if (!capability) continue;
+    const status = normalizeReceiptConnectCapabilityStatus(capability, value, discoveredAt);
+    if (status) normalized[capability] = status;
+  }
+  return normalized;
+};
+
+export const createReceiptConnectCapabilityManifest = (input: {
+  readonly userId?: string;
+  readonly organizationId?: string;
+  readonly sessionId?: string;
+  readonly status?: "online" | "offline";
+  readonly connectedAt?: string;
+  readonly lastSeenAt?: string;
+  readonly discoveredAt?: string;
+  readonly capabilities: Readonly<Record<string, ReceiptConnectCapabilityStatus>>;
+}): ReceiptConnectCapabilityManifest => ({
+  kind: "receipt-connect.capability-manifest",
+  schemaVersion: 1,
+  transport: "receipt-connect",
+  userId: input.userId?.trim() || undefined,
+  organizationId: input.organizationId?.trim() || undefined,
+  sessionId: input.sessionId?.trim() || undefined,
+  status: input.status,
+  connectedAt: input.connectedAt,
+  lastSeenAt: input.lastSeenAt,
+  capabilities: normalizeReceiptConnectCapabilities(
+    input.capabilities,
+    input.discoveredAt,
+  ),
+});
+
+export const parseReceiptConnectCapabilityManifest = (
+  raw: unknown,
+): ReceiptConnectCapabilityManifest | undefined => {
+  const record = raw && typeof raw === "object" && !Array.isArray(raw)
+    ? raw as Record<string, unknown>
+    : undefined;
+  if (!record) return undefined;
+  const capabilitiesRecord = asRecord(record.capabilities);
+  if (!capabilitiesRecord) return undefined;
+  const capabilities: Record<string, ReceiptConnectCapabilityStatus> = {};
+  for (const [key, value] of Object.entries(capabilitiesRecord)) {
+    const status = normalizeReceiptConnectCapabilityStatus(key, value);
+    const capability = normalizeCommandName(key);
+    if (capability && status) capabilities[capability] = status;
+  }
+  return createReceiptConnectCapabilityManifest({
+    userId: asString(record.userId),
+    organizationId: asString(record.organizationId),
+    sessionId: asString(record.sessionId),
+    status: record.status === "online" || record.status === "offline" ? record.status : undefined,
+    connectedAt: asString(record.connectedAt),
+    lastSeenAt: asString(record.lastSeenAt),
+    capabilities,
+  });
 };
 
 export const normalizeReceiptConnectTargetName = (
@@ -240,16 +347,54 @@ export const receiptConnectUserId = (value: string | undefined): string =>
 export const createReceiptConnectGateway = () => {
   const sessions = new Map<string, ConnectedSession>();
 
+  const sessionManifest = (session: ConnectedSession): ReceiptConnectCapabilityManifest =>
+    createReceiptConnectCapabilityManifest({
+      userId: session.userId,
+      organizationId: session.organizationId,
+      sessionId: session.sessionId,
+      status: "online",
+      connectedAt: session.connectedAt,
+      lastSeenAt: session.lastSeenAt,
+      capabilities: session.capabilities,
+    });
+
   const snapshot = (userId?: string): ReadonlyArray<ReceiptConnectSessionSnapshot> =>
     [...sessions.values()]
       .filter((session) => !userId || session.userId === userId)
       .map((session) => ({
         sessionId: session.sessionId,
         userId: session.userId,
+        organizationId: session.organizationId,
         connectedAt: session.connectedAt,
         lastSeenAt: session.lastSeenAt,
         capabilities: session.capabilities,
+        manifest: sessionManifest(session),
       }));
+
+  const manifest = (userId: string): ReceiptConnectCapabilityManifest => {
+    const matching = [...sessions.values()].filter((session) => session.userId === userId);
+    const capabilities: Record<string, ReceiptConnectCapabilityStatus> = {};
+    for (const session of matching) {
+      for (const [capability, status] of Object.entries(session.capabilities)) {
+        capabilities[capability] = status;
+      }
+    }
+    const connectedAt = matching
+      .map((session) => session.connectedAt)
+      .sort()[0];
+    const lastSeenAt = matching
+      .map((session) => session.lastSeenAt)
+      .sort()
+      .at(-1);
+    return createReceiptConnectCapabilityManifest({
+      userId,
+      organizationId: matching.find((session) => session.organizationId)?.organizationId,
+      status: matching.length > 0 ? "online" : "offline",
+      connectedAt,
+      lastSeenAt,
+      capabilities,
+    });
+  };
 
   const activeCapabilities = (userId?: string): ReadonlyArray<string> => {
     const names = new Set<string>();
@@ -265,6 +410,7 @@ export const createReceiptConnectGateway = () => {
   const register = (input: {
     readonly sessionId: string;
     readonly userId: string;
+    readonly organizationId?: string;
     readonly capabilities: Readonly<Record<string, ReceiptConnectCapabilityStatus>>;
     readonly socket: ReceiptConnectSocket;
   }): void => {
@@ -279,9 +425,10 @@ export const createReceiptConnectGateway = () => {
     sessions.set(input.sessionId, {
       sessionId: input.sessionId,
       userId: input.userId,
+      organizationId: input.organizationId?.trim() || undefined,
       connectedAt: now,
       lastSeenAt: now,
-      capabilities: input.capabilities,
+      capabilities: normalizeReceiptConnectCapabilities(input.capabilities, now),
       socket: input.socket,
       pending: new Map(),
     });
@@ -380,6 +527,7 @@ export const createReceiptConnectGateway = () => {
     activeCapabilities,
     execute,
     handleClientMessage,
+    manifest,
     register,
     snapshot,
     unregister,
@@ -476,11 +624,19 @@ export const detectReceiptConnectCapabilities = async (input: {
     return code === 0 ? stdout.trim() || undefined : undefined;
   });
   const capabilities: Record<string, ReceiptConnectCapabilityStatus> = {};
+  const discoveredAt = new Date().toISOString();
   for (const raw of input.commands ?? DEFAULT_RECEIPT_CONNECT_COMMANDS) {
     const command = normalizeCommandName(raw);
     if (!command) continue;
     const found = await runner(command).catch(() => undefined);
-    if (found) capabilities[command] = { command, path: found };
+    if (found) {
+      capabilities[command] = {
+        command,
+        path: found,
+        source: "local-cli",
+        discoveredAt,
+      };
+    }
   }
   return capabilities;
 };
@@ -489,6 +645,7 @@ export const connectReceiptCommandProxy = async (input: {
   readonly serverUrl?: string;
   readonly token?: string;
   readonly userId?: string;
+  readonly organizationId?: string;
   readonly sessionId?: string;
   readonly capabilities?: Readonly<Record<string, ReceiptConnectCapabilityStatus>>;
   readonly onStatus?: (message: string) => void;
@@ -503,12 +660,19 @@ export const connectReceiptCommandProxy = async (input: {
   if (capabilityNames.length === 0) {
     throw new Error("no supported local CLI capabilities were found");
   }
+  const manifest = createReceiptConnectCapabilityManifest({
+    userId,
+    organizationId: input.organizationId,
+    sessionId,
+    status: "online",
+    capabilities,
+  });
 
   const wsUrl = new URL(`${serverUrl}/connect/ws`);
   wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
   wsUrl.searchParams.set("userId", userId);
   wsUrl.searchParams.set("sessionId", sessionId);
-  wsUrl.searchParams.set("capabilities", JSON.stringify(capabilities));
+  wsUrl.searchParams.set("manifest", JSON.stringify(manifest));
   const token = input.token?.trim();
   if (token) wsUrl.searchParams.set("token", token);
 
@@ -577,6 +741,22 @@ export const fetchReceiptConnectActiveCapabilities = async (input: {
   const body = asRecord(await response.json().catch(() => undefined));
   const capabilities = asStringArray(body?.capabilities);
   return capabilities ?? [];
+};
+
+export const fetchReceiptConnectCapabilityManifest = async (input: {
+  readonly serverUrl?: string;
+  readonly token?: string;
+  readonly userId?: string;
+}): Promise<ReceiptConnectCapabilityManifest | undefined> => {
+  const url = new URL(`${normalizeReceiptConnectServerUrl(input.serverUrl)}/connect/capabilities`);
+  const userId = input.userId?.trim() || process.env.RECEIPT_CONNECT_USER_ID?.trim();
+  if (userId) url.searchParams.set("userId", userId);
+  const response = await fetch(url, {
+    headers: receiptConnectTokenHeaders(input.token),
+  });
+  if (!response.ok) return undefined;
+  const body = asRecord(await response.json().catch(() => undefined));
+  return parseReceiptConnectCapabilityManifest(body?.manifest);
 };
 
 export const executeReceiptProxyCommand = async (input: {

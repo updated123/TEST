@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { buildTelemetryEvidenceRecord, writeTelemetryEvidenceRecord } from "../telemetry/artifacts";
 import {
   fetchReceiptConnectActiveCapabilities,
+  fetchReceiptConnectCapabilityManifest,
   writeReceiptProxyShims,
 } from "../services/receipt-connect-command-proxy";
 
@@ -297,17 +298,25 @@ const prepareReceiptCommandProxyShimDir = async (
   const serverUrl = env.RECEIPT_PROXY_SERVER_URL ?? env.RECEIPT_SERVER_URL;
   const userId = env.RECEIPT_CONNECT_USER_ID;
   if (!userId?.trim()) return undefined;
-  const capabilities = await fetchReceiptConnectActiveCapabilities({
+  const manifest = await fetchReceiptConnectCapabilityManifest({
     serverUrl,
     token: env.RECEIPT_CONNECT_TOKEN,
     userId,
-  }).catch(() => []);
-  if (capabilities.length === 0) return undefined;
+  }).catch(() => undefined);
+  const capabilities = Object.keys(manifest?.capabilities ?? {}).sort();
+  const activeCapabilities = capabilities.length > 0
+    ? capabilities
+    : await fetchReceiptConnectActiveCapabilities({
+      serverUrl,
+      token: env.RECEIPT_CONNECT_TOKEN,
+      userId,
+    }).catch(() => []);
+  if (activeCapabilities.length === 0) return undefined;
 
   const shimDir = path.join(workspacePath, ".receipt", "command-proxy-shims");
   await writeReceiptProxyShims({
     shimDir,
-    capabilities,
+    capabilities: activeCapabilities,
     serverUrl,
     token: env.RECEIPT_CONNECT_TOKEN,
     userId,

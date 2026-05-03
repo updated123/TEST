@@ -22,6 +22,7 @@ import {
 import { repoKeyForRoot } from "../services/factory-chat-profiles";
 import {
   connectReceiptCommandProxy,
+  createReceiptConnectCapabilityManifest,
   DEFAULT_RECEIPT_CONNECT_COMMANDS,
   detectReceiptConnectCapabilities,
   executeReceiptProxyCommand,
@@ -510,6 +511,10 @@ const commandConnectSetup = async (flags: Flags): Promise<void> => {
       found,
       missing,
       capabilities,
+      manifest: createReceiptConnectCapabilityManifest({
+        status: "offline",
+        capabilities,
+      }),
     }, null, 2));
     return;
   }
@@ -531,19 +536,11 @@ const commandConnect = async (args: ReadonlyArray<string>, flags: Flags): Promis
     return;
   }
 
-  const requested = requestedReceiptConnectCommands(flags);
-  const capabilities = await detectReceiptConnectCapabilities({ commands: requested });
-  const capabilityNames = Object.keys(capabilities).sort();
-  if (capabilityNames.length === 0) {
-    throw new Error("no supported local CLI capabilities were found; run `receipt connect setup` to inspect local CLI detection");
-  }
-
   const endpoint = resolveReceiptConnectEndpoint({
     target: subcommand,
     serverUrl: asString(flags, "server-url"),
     authUrl: asString(flags, "auth-url"),
   });
-  console.error(`receipt connect capabilities: ${capabilityNames.join(", ")}`);
   const login = await loginReceiptConnectCli({
     serverUrl: endpoint.serverUrl,
     authUrl: endpoint.authUrl,
@@ -551,10 +548,18 @@ const commandConnect = async (args: ReadonlyArray<string>, flags: Flags): Promis
       console.error(message);
     },
   });
+  const requested = requestedReceiptConnectCommands(flags);
+  const capabilities = await detectReceiptConnectCapabilities({ commands: requested });
+  const capabilityNames = Object.keys(capabilities).sort();
+  if (capabilityNames.length === 0) {
+    throw new Error("no supported local CLI capabilities were found; run `receipt connect setup` to inspect local CLI detection");
+  }
+  console.error(`receipt connect capabilities: ${capabilityNames.join(", ")}`);
   await connectReceiptCommandProxy({
     serverUrl: endpoint.serverUrl,
     token: login.token,
     userId: login.userId,
+    organizationId: login.organizationId,
     sessionId: asString(flags, "session-id"),
     capabilities,
     onStatus: (message) => {

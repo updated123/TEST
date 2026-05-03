@@ -3,15 +3,24 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 export type ReceiptConnectCapability = {
+  readonly command?: string;
   readonly path?: string;
+  readonly source?: "local-cli";
+  readonly discoveredAt?: string;
   readonly connectedAt?: string;
   readonly lastHeartbeatAt?: string;
 };
 
 export type ReceiptConnectContext = {
+  readonly kind?: "receipt-connect.capability-manifest";
+  readonly schemaVersion?: 1;
+  readonly transport?: "receipt-connect";
   readonly userId: string;
+  readonly organizationId?: string;
   readonly status: "online" | "offline";
   readonly sessionId?: string;
+  readonly connectedAt?: string;
+  readonly lastSeenAt?: string;
   readonly capabilities: Readonly<Record<string, ReceiptConnectCapability>>;
 };
 
