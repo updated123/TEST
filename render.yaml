@@ -1,0 +1,91 @@
+services:
+  # Web app (TanStack Start) served on port 3000.
+  - type: web
+    name: receipt-web
+    env: docker
+    dockerfilePath: deploy/Dockerfile.receipt-web
+    dockerContext: .
+    autoDeploy: true
+    healthCheckPath: /health
+    envVars:
+      # Core auth + public URL
+      - key: BETTER_AUTH_SECRET
+        sync: false
+      - key: BETTER_AUTH_URL
+        sync: false
+      - key: VITE_BETTER_AUTH_URL
+        sync: false
+
+      # Zero cache URL (should point at the `receipt-zero-cache` service URL).
+      - key: VITE_ZERO_CACHE_URL
+        sync: false
+
+      # Zero query/mutate endpoints (normally on the web service itself).
+      - key: ZERO_QUERY_URL
+        sync: false
+      - key: ZERO_MUTATE_URL
+        sync: false
+      - key: ZERO_QUERY_FORWARD_COOKIES
+        value: "true"
+      - key: ZERO_MUTATE_FORWARD_COOKIES
+        value: "true"
+
+      # Primary Postgres (Neon)
+      - key: ZERO_UPSTREAM_DB
+        sync: false
+
+      # Provider keys
+      - key: OPENAI_API_KEY
+        sync: false
+
+      # Upload + conversion (set if you need attachments in prod)
+      - key: UPLOAD_STORAGE_PROVIDER
+        sync: false
+      - key: CF_MARKDOWN_WORKER_URL
+        sync: false
+      - key: CF_MARKDOWN_WORKER_TOKEN
+        sync: false
+
+      # Optional production auth cookie domain (Better Auth)
+      - key: BETTER_AUTH_COOKIE_DOMAIN
+        sync: false
+
+  # Zero cache service (Rocicorp Zero cache) served on port 4848.
+  - type: web
+    name: receipt-zero-cache
+    env: docker
+    dockerfilePath: deploy/Dockerfile.receipt-zero-cache
+    dockerContext: .
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "4848"
+      # NOTE: the zero-cache image only runs `bunx zero-cache`, but Zero cache still
+      # needs the same upstream Postgres URL via ZERO_UPSTREAM_DB.
+      - key: ZERO_UPSTREAM_DB
+        sync: false
+
+  # Receipt runtime (includes the Receipt Connect gateway) served on port 8787.
+  - type: web
+    name: receipt
+    env: docker
+    dockerfilePath: deploy/Dockerfile.receipt
+    dockerContext: .
+    autoDeploy: true
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8787"
+      - key: OPENAI_API_KEY
+        sync: false
+
+      # Receipt Connect production URLs (configure after you know the final Render URLs).
+      - key: RECEIPT_CONNECT_GATEWAY_URL
+        sync: false
+      - key: RECEIPT_CONNECT_PROD_GATEWAY_URL
+        sync: false
+      - key: RECEIPT_CONNECT_PROD_URL
+        sync: false
+      - key: RECEIPT_CONNECT_URL
+        sync: false
+

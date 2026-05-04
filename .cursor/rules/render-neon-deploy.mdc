@@ -1,0 +1,22 @@
+---
+description: Use Render CLI + Neon CLI for deploy/db tasks
+alwaysApply: true
+---
+
+# Render + Neon CLIs are available
+
+- This machine has **Render CLI** (`render`) installed and authenticated (use it for Render service creation, env management, deploys, and logs).
+- This machine has **Neon CLI** (`neonctl`) installed and authenticated (use it to create/list Neon projects/branches and fetch connection strings).
+
+## Expectations for agent execution
+
+- Prefer CLI-driven workflows:
+  - Render: `render services list`, `render deploys create`, `render logs`, `render whoami`
+  - Neon: `neonctl projects list`, `neonctl branches list`, `neonctl connection-string ... --pooled`
+- When a command would require an interactive browser step (login), ask the user to run it locally and then continue with non-interactive commands.
+
+## Repo deployment target
+
+- Render blueprint lives at `render.yaml`.
+- Neon Postgres connection string should be set as `ZERO_UPSTREAM_DB` in Render.
+
